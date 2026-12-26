@@ -218,17 +218,17 @@
     }
   ],
   "dependencies": {
-    "@opendocsg/pdf2md": "^0.4.0",
-    "@raycast/api": "^2.13.0",
+    "@opendocsg/pdf2md": "^0.4.1",
+    "@raycast/api": "^2.18.1",
     "@raycast/utils": "^2.3.3",
-    "unpdf": "^1.9.1"
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@raycast/eslint-config": "^2.2.0",
     "@types/node": "26.6.5",
     "@types/react": "19.3.0",
-    "eslint": "^10.15.0",
-    "tsx": "^4.23.15",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3"
   },
   "scripts": {
@@ -237,6 +237,12 @@
     "lint": "ray lint",
     "fix-lint": "ray lint --fix",
     "test": "tsx --test src/lib/*.test.ts",
-    "publish": "npx @raycast/api@latest publish"
+    "publish": "npx @raycast/api@latest publish",
+    "test:package": "tsx --test src/lib/fixtures/packaged-pdf.test.ts"
+  },
+  "overrides": {
+    "@opendocsg/pdf2md": {
+      "unpdf": "$unpdf"
+    }
   }
 }
