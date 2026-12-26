@@ -24,7 +24,9 @@ export function detailMarkdown(entry: BundleEntry, snippet?: Snippet): string {
     ? stripMarkdownImages(entry.markdownPreview)
     : entry.meta.text.method === "ocr"
       ? undefined
-      : entry.contentPreview?.slice(0, PREVIEW_TEXT_CHARS);
+      : escapeMarkdown(
+          entry.contentPreview?.slice(0, PREVIEW_TEXT_CHARS) ?? "",
+        );
   return (
     [
       image ? `![](${image})` : undefined,

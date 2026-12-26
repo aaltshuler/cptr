@@ -3,7 +3,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CaptureKind, CaptureMeta } from "./meta";
+import { setImmediate as yieldToUI } from "node:timers/promises";
+import { BUNDLE_ID_RE, CaptureKind, CaptureMeta, parseMeta } from "./meta";
+import { sweepStaleStaging } from "./store";
 
 export interface BundleEntry {
   meta: CaptureMeta;
@@ -50,31 +52,42 @@ export function* walkBundles(root: string): Generator<BundleFiles> {
   if (!fs.existsSync(root)) return;
 
   const days = fs
-    .readdirSync(root)
-    .filter((d) => DAY_RE.test(d))
+    .readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && DAY_RE.test(d.name))
+    .map((d) => d.name)
     .sort()
     .reverse();
 
   for (const day of days) {
     const dayDir = path.join(root, day);
-    let allNames: string[];
+    const names: string[] = [];
     try {
-      allNames = fs.readdirSync(dayDir);
+      for (const entry of fs.readdirSync(dayDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith(".")) sweepStaleStaging(dayDir, entry.name);
+        else names.push(entry.name);
+      }
     } catch {
       continue;
     }
-    sweepStaleStaging(dayDir, allNames);
-    const names = allNames
-      .filter((n) => !n.startsWith("."))
-      .sort()
-      .reverse();
-    for (const name of names) {
+    for (const name of names.sort().reverse()) {
+      const id = `${day}/${name}`;
+      if (!BUNDLE_ID_RE.test(id)) continue;
       const dir = path.join(dayDir, name);
       try {
-        const meta = JSON.parse(
+        // Never follow a symlink into another archive, including via a
+        // sidecar or a content file used for previews and reprocessing.
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        if (entries.some((entry) => entry.isSymbolicLink())) continue;
+        const files = entries
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name);
+        if (!files.includes("meta.json")) continue;
+        const meta = parseMeta(
           fs.readFileSync(path.join(dir, "meta.json"), "utf8"),
-        ) as CaptureMeta;
-        yield { meta, dir, files: fs.readdirSync(dir) };
+          id,
+        );
+        yield { meta, dir, files };
       } catch {
         continue; // half-bundle or foreign dir — skip, never crash the view
       }
@@ -82,8 +95,10 @@ export function* walkBundles(root: string): Generator<BundleFiles> {
   }
 }
 
-export function scanBundles(root: string, limit?: number): BundleEntry[] {
-  const entries: BundleEntry[] = [];
+function* rows(
+  root: string,
+  previews: "full" | "titles",
+): Generator<BundleEntry> {
   for (const { meta, dir, files } of walkBundles(root)) {
     try {
       const contentPath = files.includes("content.txt")
@@ -93,10 +108,24 @@ export function scanBundles(root: string, limit?: number): BundleEntry[] {
       const markdownPath = files.includes("content.md")
         ? path.join(dir, "content.md")
         : undefined;
-      const markdown = markdownPath
-        ? readPrefix(markdownPath, MARKDOWN_PREVIEW_CAP_BYTES)
-        : undefined;
-      entries.push({
+      // Search can have thousands of results. Only open the text when
+      // it contributes to a row title. Read the rest on selection.
+      const full = previews === "full";
+      const { kind, source, text } = meta;
+      const needsTitle =
+        text.method !== "ocr" &&
+        (kind === "selection" ||
+          kind === "clipboard" ||
+          !(source.windowTitle ?? source.url ?? source.file));
+      const content =
+        contentPath && (full || needsTitle)
+          ? readPrefix(contentPath, PREVIEW_CAP_BYTES)
+          : undefined;
+      const markdown =
+        full && markdownPath
+          ? readPrefix(markdownPath, MARKDOWN_PREVIEW_CAP_BYTES)
+          : undefined;
+      yield {
         meta,
         dir,
         thumbPath: files.includes("thumb.jpg")
@@ -104,18 +133,34 @@ export function scanBundles(root: string, limit?: number): BundleEntry[] {
           : undefined,
         primaryPath: primary ? path.join(dir, primary) : undefined,
         contentPath,
-        contentPreview: contentPath
-          ? readPrefix(contentPath, PREVIEW_CAP_BYTES)
-          : undefined,
+        contentPreview: full ? content : firstLine(content),
         markdownPath,
         markdownPreview: markdown
           ? wholeLines(markdown, MARKDOWN_PREVIEW_CAP_BYTES)
           : undefined,
-      });
+      };
     } catch {
       continue; // unreadable file — skip the bundle, never crash the view
     }
+  }
+}
+
+/** Recent needs previews for its bounded list and built-in filtering. */
+export function scanBundles(root: string, limit?: number): BundleEntry[] {
+  const entries: BundleEntry[] = [];
+  for (const entry of rows(root, "full")) {
+    entries.push(entry);
     if (limit !== undefined && entries.length >= limit) break;
+  }
+  return entries;
+}
+
+/** Yield while walking large archives so typing and cached results stay responsive. */
+export async function scanSearchRows(root: string): Promise<BundleEntry[]> {
+  const entries: BundleEntry[] = [];
+  for (const entry of rows(root, "titles")) {
+    entries.push(entry);
+    if (entries.length % 64 === 0) await yieldToUI();
   }
   return entries;
 }
@@ -123,7 +168,9 @@ export function scanBundles(root: string, limit?: number): BundleEntry[] {
 export async function searchBundles(
   entries: BundleEntry[],
   query: string,
+  signal?: AbortSignal,
 ): Promise<BundleEntry[]> {
+  signal?.throwIfAborted();
   const parsed = parseQuery(query);
   const { terms } = parsed;
   const filtered = hasFilters(parsed);
@@ -133,6 +180,9 @@ export async function searchBundles(
   let cursor = 0;
   async function worker(): Promise<void> {
     while (cursor < entries.length) {
+      // Let shared in-flight reads finish, but stop scheduling new ones
+      // as soon as the user changes the query.
+      signal?.throwIfAborted();
       const index = cursor++;
       const entry = entries[index];
       matches[index] =
@@ -143,6 +193,7 @@ export async function searchBundles(
 
   const workers = Math.min(SEARCH_CONCURRENCY, entries.length);
   await Promise.all(Array.from({ length: workers }, () => worker()));
+  signal?.throwIfAborted();
   return entries.filter((_, index) => matches[index]);
 }
 
@@ -157,18 +208,24 @@ export interface ParsedQuery {
   tags: string[];
 }
 
+const QUERY_TOKEN = /(?:kind|app|tag):"[^"]+"(?=\s|$)|\S+/g;
 const FILTER_RE = /^(kind|app|tag):(.+)$/;
 
 /** A query split into words and `kind:` / `app:` / `tag:` filters. A filter
- * word with nothing after the colon is an ordinary word. */
+ * value can be quoted, as in tag:"to read". A filter word with nothing
+ * after the colon is an ordinary word. */
 export function parseQuery(query: string): ParsedQuery {
   const parsed: ParsedQuery = { terms: [], kinds: [], apps: [], tags: [] };
-  for (const token of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+  for (const token of query.toLowerCase().match(QUERY_TOKEN) ?? []) {
     const filter = FILTER_RE.exec(token);
-    if (!filter) parsed.terms.push(token);
-    else if (filter[1] === "kind") parsed.kinds.push(filter[2]);
-    else if (filter[1] === "app") parsed.apps.push(filter[2]);
-    else parsed.tags.push(filter[2]);
+    if (!filter) {
+      parsed.terms.push(token);
+      continue;
+    }
+    const value = filter[2].replace(/^"(.+)"$/, "$1");
+    if (filter[1] === "kind") parsed.kinds.push(value);
+    else if (filter[1] === "app") parsed.apps.push(value);
+    else parsed.tags.push(value);
   }
   return parsed;
 }
@@ -229,18 +286,42 @@ export function snippetAround(
   };
 }
 
-/** Where `query` hits in a capture's text file (the same first 1MB search
- * covers). Undefined when only its metadata matched, or on any read error. */
-export async function matchSnippet(
-  contentPath: string,
+/** Fetch only the selected row's detail. A text hit and its plain preview
+ * share one bounded read. Filter-only queries never need the search corpus. */
+export async function searchDetail(
+  entry: BundleEntry | undefined,
   query: string,
-): Promise<Snippet | undefined> {
-  try {
-    const text = await readPrefixAsync(contentPath, SEARCH_READ_CAP_BYTES);
-    return snippetAround(text, queryTerms(query));
-  } catch {
-    return undefined;
-  }
+) {
+  if (!entry) return undefined;
+  const terms = queryTerms(query);
+  const { contentPath, markdownPath } = entry;
+  const markdown = markdownPath
+    ? await readPrefixAsync(markdownPath, MARKDOWN_PREVIEW_CAP_BYTES).catch(
+        () => undefined,
+      )
+    : undefined;
+  const showText = !markdown && entry.meta.text.method !== "ocr";
+  const text =
+    contentPath && (showText || terms.length)
+      ? await readPrefixAsync(
+          contentPath,
+          terms.length ? SEARCH_READ_CAP_BYTES : PREVIEW_CAP_BYTES,
+        ).catch(() => undefined)
+      : undefined;
+  return {
+    dir: entry.dir,
+    query,
+    snippet: text && terms.length ? snippetAround(text, terms) : undefined,
+    preview: {
+      markdownPreview: markdown
+        ? wholeLines(markdown, MARKDOWN_PREVIEW_CAP_BYTES)
+        : undefined,
+      contentPreview:
+        showText && text
+          ? text.slice(0, PREVIEW_CAP_BYTES)
+          : entry.contentPreview,
+    },
+  };
 }
 
 function escapeRegExp(literal: string): string {
@@ -256,35 +337,29 @@ export async function readBundleText(
 
 /** Collapse a fan-out group while keeping its deliberate selection capture. */
 export function collapseGroups(entries: BundleEntry[]): BundleEntry[] {
-  const primaryByGroup = new Map<string, BundleEntry>();
+  const groups = new Map<string, BundleEntry[]>();
   for (const entry of entries) {
     const group = entry.meta.group;
     if (!group) continue;
-    const current = primaryByGroup.get(group);
-    if (
-      !current ||
-      (entry.meta.kind === "selection" && current.meta.kind !== "selection")
-    ) {
-      primaryByGroup.set(group, entry);
-    }
+    const members = groups.get(group);
+    if (members) members.push(entry);
+    else groups.set(group, [entry]);
   }
 
-  const emitted = new Set<string>();
   const result: BundleEntry[] = [];
   for (const entry of entries) {
     const group = entry.meta.group;
     if (!group) {
       result.push(entry);
-    } else if (!emitted.has(group)) {
-      emitted.add(group);
-      const primary = primaryByGroup.get(group) ?? entry;
-      // The row stands for the whole group, so it knows what it's hiding
-      // (deleting it must not leave the siblings behind).
-      const groupDirs = entries
-        .filter((e) => e.meta.group === group && e !== primary)
-        .map((e) => e.dir);
-      result.push(groupDirs.length > 0 ? { ...primary, groupDirs } : primary);
+      continue;
     }
+    const members = groups.get(group);
+    if (!members) continue;
+    groups.delete(group);
+    const primary = members.find((e) => e.meta.kind === "selection") ?? entry;
+    // Deleting the one visible row also removes its hidden siblings.
+    const groupDirs = members.filter((e) => e !== primary).map((e) => e.dir);
+    result.push(groupDirs.length ? { ...primary, groupDirs } : primary);
   }
   return result;
 }
@@ -298,6 +373,14 @@ const KIND_LABEL: Record<CaptureKind, string> = {
   selection: "Selection",
 };
 
+function firstLine(text: string | undefined): string | undefined {
+  return text
+    ?.split("\n")
+    .find((line) => line.trim())
+    ?.trim()
+    .slice(0, 80);
+}
+
 /** Row title shared by Search and Recent. Text captures lead with their own
  * words (a selection's tab URL is context, not content); the rest with page
  * title, URL or file; image-only captures with kind + app. */
@@ -305,13 +388,7 @@ export function entryTitle(entry: BundleEntry): string {
   const { kind, source, text } = entry.meta;
   // Text recognized in an image finds the capture; it does not name it.
   const words =
-    text.method === "ocr"
-      ? undefined
-      : entry.contentPreview
-          ?.split("\n")
-          .find((l) => l.trim())
-          ?.trim()
-          .slice(0, 80);
+    text.method === "ocr" ? undefined : firstLine(entry.contentPreview);
   const textFirst = kind === "selection" || kind === "clipboard";
   const label = KIND_LABEL[kind] as string | undefined;
   return (
@@ -404,7 +481,7 @@ async function readPrefixAsync(
   try {
     const buffer = Buffer.allocUnsafe(maxBytes);
     const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
-    return buffer.subarray(0, bytesRead).toString("utf8");
+    return buffer.subarray(0, bytesRead).toString("utf8").replace(/�+$/u, "");
   } finally {
     await handle.close();
   }
@@ -438,24 +515,6 @@ function wholeLines(text: string, capBytes: number): string {
   if (Buffer.byteLength(text) < capBytes - 4) return text;
   const lastBreak = text.lastIndexOf("\n");
   return lastBreak > 0 ? text.slice(0, lastBreak) : text;
-}
-
-/** Staging dirs from crashed commits are invisible but immortal — sweep any
- * .tmp-* older than a day while we're already listing the folder. */
-export const STALE_STAGING_MS = 24 * 60 * 60 * 1000;
-
-function sweepStaleStaging(dayDir: string, names: string[]): void {
-  for (const name of names) {
-    if (!name.startsWith(".tmp-")) continue;
-    const staging = path.join(dayDir, name);
-    try {
-      if (Date.now() - fs.statSync(staging).mtimeMs > STALE_STAGING_MS) {
-        fs.rmSync(staging, { recursive: true, force: true });
-      }
-    } catch {
-      // racing an in-flight commit or already gone — leave it alone
-    }
-  }
 }
 
 function primaryFileName(

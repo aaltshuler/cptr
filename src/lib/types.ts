@@ -3,7 +3,8 @@
  * no-view commands when their promise resolves). */
 export interface CaptureOutcome {
   ack: string;
-  followUp?: Promise<void>;
+  /** Start after the HUD so a failure can't race an awaited UI update. */
+  followUp?: () => Promise<void>;
   followUpFailureTitle?: string;
 }
 

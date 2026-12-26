@@ -12,24 +12,39 @@ import {
 } from "./lib/capture-item";
 import {
   BundleEntry,
-  matchSnippet,
-  scanBundles,
+  searchDetail,
+  scanSearchRows,
   searchBundles,
 } from "./lib/scan";
 import { store } from "./lib/support";
 
 export default function Command(props: LaunchProps) {
-  const [query, setQuery] = useState(props.fallbackText ?? "");
+  const root = store().root;
+  // A folder switch must drop even the last debounced results, selection
+  // and actions before the new archive finishes loading.
+  return (
+    <ArchiveSearch
+      key={root}
+      root={root}
+      initialQuery={props.fallbackText ?? ""}
+    />
+  );
+}
+
+function ArchiveSearch({
+  root,
+  initialQuery,
+}: {
+  root: string;
+  initialQuery: string;
+}) {
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<BundleEntry[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedID, setSelectedID] = useState<string | null>(null);
-  const { data, isLoading, revalidate } = useCachedPromise(
-    async () => scanBundles(store().root),
-    [],
-    {
-      keepPreviousData: true,
-    },
-  );
+  const { data, isLoading, revalidate } = useCachedPromise(scanSearchRows, [
+    root,
+  ]);
   const trimmed = query.trim();
   const knownTags = useMemo(() => tagsInUse(data ?? []), [data]);
 
@@ -41,15 +56,15 @@ export default function Command(props: LaunchProps) {
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     setIsSearching(true);
     const timer = setTimeout(() => {
-      void searchBundles(entries, trimmed)
+      void searchBundles(entries, trimmed, controller.signal)
         .then((matches) => {
-          if (!cancelled) setResults(matches);
+          if (!controller.signal.aborted) setResults(matches);
         })
         .catch(async (err) => {
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             await showToast({
               style: Toast.Style.Failure,
               title: "Search failed",
@@ -58,11 +73,11 @@ export default function Command(props: LaunchProps) {
           }
         })
         .finally(() => {
-          if (!cancelled) setIsSearching(false);
+          if (!controller.signal.aborted) setIsSearching(false);
         });
     }, 120);
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [data, trimmed]);
@@ -74,21 +89,17 @@ export default function Command(props: LaunchProps) {
     [results, trimmed],
   );
   const { data: ranked, visitItem } = useFrecencySorting(matches, {
-    namespace: "search",
+    namespace: `search:${root}`,
     key: (entry) => entry.meta.id,
   });
   const shown = trimmed ? ranked : results;
 
-  // Where the query hits in the selected capture — read on selection, not
-  // for every row.
   const selected = shown.find((e) => e.meta.id === selectedID) ?? shown[0];
-  const { data: hit } = usePromise(
-    async (contentPath: string | undefined, q: string) =>
-      contentPath && q
-        ? { contentPath, q, snippet: await matchSnippet(contentPath, q) }
-        : undefined,
-    [selected?.contentPath, trimmed],
-  );
+  const { data: detail } = usePromise(searchDetail, [selected, trimmed]);
+  const current =
+    detail && detail.dir === selected?.dir && detail.query === trimmed
+      ? detail
+      : undefined;
 
   return (
     <List
@@ -112,12 +123,8 @@ export default function Command(props: LaunchProps) {
       {shown.map((e) => (
         <CaptureListItem
           key={e.meta.id}
-          entry={e}
-          snippet={
-            hit && hit.contentPath === e.contentPath && hit.q === trimmed
-              ? hit.snippet
-              : undefined
-          }
+          entry={current && e === selected ? { ...e, ...current.preview } : e}
+          snippet={e === selected ? current?.snippet : undefined}
           knownTags={knownTags}
           onUse={() => void visitItem(e)}
           onChanged={revalidate}

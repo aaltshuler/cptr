@@ -30,10 +30,12 @@ export async function runCapture(
 export async function settleOutcome(result: CaptureResult): Promise<void> {
   const outcome: CaptureOutcome =
     typeof result === "string" ? { ack: result } : result;
-  if (outcome.ack) await showHUD(outcome.ack);
-  if (outcome.followUp) {
+  try {
+    if (outcome.ack) await showHUD(outcome.ack);
+  } finally {
+    // Once a bundle is committed, settle it even if the HUD failed.
     try {
-      await outcome.followUp;
+      await outcome.followUp?.();
     } catch (err) {
       await showToast({
         style: Toast.Style.Failure,

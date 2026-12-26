@@ -123,6 +123,61 @@ test("a current PDF without Markdown gets only the Markdown", async () => {
   fs.rmSync(store.root, { recursive: true, force: true });
 });
 
+test("missing-only restores lost text without replacing existing Markdown", async (t) => {
+  const store = tempStore();
+  t.after(() => fs.rmSync(store.root, { recursive: true, force: true }));
+  const done = { status: "done", method: "pdfjs" } as const;
+  const pdf = bundle(
+    store,
+    "pdf",
+    { "content.pdf": "PDF", "content.md": "# Local edit" },
+    done,
+  );
+  const page = bundle(store, "webpage", { "page.pdf": "PAGE" }, done);
+  const image = bundle(
+    store,
+    "clipboard",
+    { "content.jpg": "JPG" },
+    { status: "done", method: "ocr" },
+  );
+  const { tools, calls } = fakeTools();
+
+  await reprocessBundles(store, { ...missing, tools });
+  assert.equal(read(pdf, "content.txt"), "text of PDF");
+  assert.equal(read(pdf, "content.md"), "# Local edit");
+  assert.equal(read(page, "content.txt"), "text of PAGE");
+  assert.equal(read(image, "content.txt"), "words in the image");
+  assert.deepEqual(calls.sort(), ["ocr content.jpg", "pdfText", "pdfText"]);
+  calls.length = 0;
+  await reprocessBundles(store, { ...missing, tools });
+  assert.deepEqual(calls, []);
+});
+
+test("a broken sidecar does not interrupt the rest of the batch", async (t) => {
+  const store = tempStore();
+  t.after(() => fs.rmSync(store.root, { recursive: true, force: true }));
+  const pending = { status: "pending" } as const;
+  const good = bundle(store, "pdf", { "content.pdf": "OK" }, pending);
+  const damaged = bundle(store, "pdf", { "content.pdf": "PARTIAL" }, pending);
+  const skipped = bundle(store, "pdf", { "content.pdf": "SKIP" }, pending);
+  const damage = (item: Committed) =>
+    fs.writeFileSync(path.join(item.dir, "meta.json"), '{"kind":"selection"}');
+  damage(skipped);
+  const { tools } = fakeTools();
+  const report = await reprocessBundles(store, {
+    ...missing,
+    tools,
+    onProgress(done) {
+      if (done === 0) damage(damaged);
+    },
+  });
+  assert.equal(report.scanned, 2);
+  assert.equal(report.failed, 1);
+  assert.equal(read(good, "content.txt"), "text of OK");
+  assert.equal(read(damaged, "meta.json"), '{"kind":"selection"}');
+  assert.equal(read(skipped, "meta.json"), '{"kind":"selection"}');
+});
+
 test("a PDF with no text layer is tried once, then left alone", async () => {
   const store = tempStore();
   const scanned = bundle(

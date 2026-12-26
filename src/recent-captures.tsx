@@ -10,11 +10,9 @@ import { store } from "./lib/support";
 
 export default function Command() {
   const { data, isLoading, revalidate } = useCachedPromise(
-    async () => collapseGroups(scanBundles(store().root, 400)).slice(0, 100),
-    [],
-    {
-      keepPreviousData: true,
-    },
+    async (archive: string) =>
+      collapseGroups(scanBundles(archive, 400)).slice(0, 100),
+    [store().root],
   );
 
   const entries = data ?? [];

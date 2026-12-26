@@ -55,7 +55,7 @@ src/lib/
   tag-form.tsx            the tag editor
 ```
 
-Tests cover the modules that don't import `@raycast/api`. A decision an
+The command tests simulate Raycast, browser tabs and the HUD. A decision an
 engine makes belongs in one of those (`plan.ts`, `tabs.ts`, `preview.ts`,
 `reprocess.ts`) so that it stays testable; `engines.ts` only gathers the
 inputs and performs the result. Three tests drive real tools and skip
@@ -89,10 +89,24 @@ and the text recognition.
   waits for exit.
 - **A no-view command is unloaded the moment it settles.** Cleanup on a
   timer may never run, so it is awaited. Work that must outlive the HUD is
-  returned as a `followUp` promise, which the runner awaits.
+  returned as a `followUp` function. The runner starts and awaits it
+  after the HUD, including when the HUD itself fails.
 - **`skills/` is reserved.** Raycast's build treats a top-level `skills/`
   folder as skills for its own AI, which is why the Claude Code skill lives
   in `companion/`.
+
+## Large archives
+
+Search stores the metadata and title for each row and loads the full
+preview for the selected capture. The scan yields every 64 rows. A
+superseded search finishes shared reads already in flight and stops
+scheduling new ones. Recent keeps previews for its bounded list.
+
+Finder PDFs stream into a private staging folder. Hash the bytes as they
+are copied and generate the thumbnail from the staged file so that the
+two always describe the same snapshot. Extraction still reads one
+committed PDF into memory at a time. The Markdown converter makes its
+own copy before PDF.js takes ownership of its input.
 
 ## Browsers
 

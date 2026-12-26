@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Search supports quoted filters such as `tag:"to read"` and keeps results
+  separate when you change the Captures Folder. Invalid capture metadata
+  is skipped, and cleanup only removes verified staging folders.
+- Browser captures distinguish routes that differ after `#` and stop if the
+  page changes during a read. If a live page fails to load, cptr asks
+  before requesting it logged out.
+- Reprocess Captures can repair missing text and retry failed extraction.
+  Clipboard capture handles HTML when plain text is blank. Plain-text
+  previews display Markdown syntax literally.
 - Choose Kindle books in the [Chrome companion](companion/kindle/README.md).
   Search by title, author or ASIN, select all or none, and save the list
   for Chrome, Terminal and Raycast. **All books** includes future additions.

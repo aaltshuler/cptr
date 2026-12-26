@@ -1,7 +1,14 @@
 // meta.json schema v1.
 
-export type CaptureKind =
-  "screenshot" | "region" | "webpage" | "pdf" | "clipboard" | "selection";
+const CAPTURE_KINDS = [
+  "screenshot",
+  "region",
+  "webpage",
+  "pdf",
+  "clipboard",
+  "selection",
+] as const;
+export type CaptureKind = (typeof CAPTURE_KINDS)[number];
 
 /** Where a capture's text came from: the selection API, the clipboard, a
  * live tab's DOM, a PDF's text layer, or text recognized in an image. */
@@ -51,6 +58,51 @@ export interface CaptureMeta {
   ai?: { title?: string; tags?: string[] };
   tags: string[];
   group?: string;
+}
+
+export const BUNDLE_ID_RE =
+  /^\d{4}-\d{2}-\d{2}\/\d{6}-[0-9a-f]{4}(?:-(?:[2-9]|[1-9]\d+))?$/;
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Check the fields used by the UI and reprocessor. Never let a sidecar
+ * redirect an edit to another capture. Leave legacy methods and extra
+ * metadata intact when the bundle is written back. */
+export function parseMeta(raw: string, id: string): CaptureMeta {
+  const value: unknown = JSON.parse(raw);
+  if (!isMetaFor(value, id))
+    throw new Error(`Invalid capture metadata for ${id}`);
+  return value;
+}
+
+function isMetaFor(value: unknown, id: string): value is CaptureMeta {
+  if (!record(value) || !record(value.source) || !record(value.text))
+    return false;
+  const { source, text } = value;
+  return (
+    value.v === 1 &&
+    value.id === id &&
+    BUNDLE_ID_RE.test(id) &&
+    CAPTURE_KINDS.some((kind) => kind === value.kind) &&
+    typeof value.created === "string" &&
+    Number.isFinite(Date.parse(value.created)) &&
+    typeof value.sha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(value.sha256) &&
+    Array.isArray(value.tags) &&
+    value.tags.every((tag) => typeof tag === "string") &&
+    (value.group === undefined || typeof value.group === "string") &&
+    ["app", "appName", "windowTitle", "url", "file"].every(
+      (key) => source[key] === undefined || typeof source[key] === "string",
+    ) &&
+    (text.status === "pending" ||
+      text.status === "done" ||
+      text.status === "none") &&
+    (text.method === undefined || typeof text.method === "string") &&
+    (text.chars === undefined ||
+      (Number.isSafeInteger(text.chars) && Number(text.chars) >= 0))
+  );
 }
 
 /** Local time with its UTC offset: "2026-07-16T14:32:01.412+03:00". */

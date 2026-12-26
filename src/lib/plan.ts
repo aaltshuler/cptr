@@ -87,10 +87,11 @@ export function planClipboard(
     }
     return { type: "fileRef", path: p };
   }
-  const raw =
-    content.text ?? (content.html ? htmlToPlainText(content.html) : undefined);
-  const text = raw?.trim();
-  if (!raw || !text) return { type: "empty" };
+  const raw = content.text?.trim()
+    ? content.text
+    : htmlToPlainText(content.html ?? "");
+  const text = raw.trim();
+  if (!text) return { type: "empty" };
   return {
     type: "text",
     raw,

@@ -101,9 +101,13 @@ The kind is recorded in `meta.json` and decides which files the folder holds.
   see it: reader-mode Markdown, text and a screenshot of the browser window.
   A page that is **not open** is loaded once, logged out, by a headless
   browser: a screenshot, a full-page PDF and the text from it. A URL that
-  serves a PDF becomes a `pdf` capture.
+  serves a PDF becomes a `pdf` capture. If reading an open page fails,
+  cptr asks before requesting it logged out. If the tab changes mid-read,
+  retry with the intended page open.
 - A selection and its page share a `group` id and show as one row in Recent
-  Captures. A page archived in the last 10 minutes is not archived again.
+  Captures. A selection skips the page if the exact URL was archived in
+  the same folder in the last 10 minutes. Different URL fragments count
+  as separate pages so app routes stay distinct.
 
 ## Search and Recent
 
@@ -117,16 +121,19 @@ and how recently you used a capture. Three filters narrow it:
 | `app:chrome` | Captures whose app name or bundle id contains the value. |
 | `tag:agents` | Captures with that tag. Several `tag:` filters must all match. |
 
+Quote filter values that include spaces, for example `tag:"to read"` or
+`app:"Google Chrome"`. Use the same quotes in combination with other terms.
+
 **Recent Captures** lists the newest 100 with previews.
 
 Both show the same row and the same actions: ⏎ Copy Text · ⌘⏎ Paste Text ·
 Open File · ⌘Y Quick Look · ⌘O Open Source URL · Reveal Bundle · ⌘⇧C Copy
 File · ⌘⇧M Copy Markdown · ⌘T Edit Tags · ⌃X Delete (to the Trash).
 
-**Reprocess Captures** fills in what older captures lack: text and Markdown
-for PDFs, text for images that were never read, and a final state for
-captures left `pending` by an interrupted command. Its scope is "Missing
-Only" by default; "Everything" extracts again even where text exists.
+**Reprocess Captures** defaults to **Missing Only**. It retries failed
+text extraction, repairs missing text when the source PDF or image is
+available, fills in missing PDF Markdown and finishes interrupted captures.
+**Everything** extracts again even where text exists.
 
 ## Settings
 

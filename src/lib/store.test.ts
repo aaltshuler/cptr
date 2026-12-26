@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { CaptureStore } from "./store";
+import { CaptureStore, sweepStaleStaging } from "./store";
 
 function tempRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "cptr-ext-test-"));
@@ -38,6 +38,108 @@ test("commit writes a complete bundle with decodable v1 meta", () => {
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/,
   );
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("streamed PDF bytes, hash and thumbnail all describe one snapshot", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new CaptureStore(path.join(root, "archive"));
+  const source = path.join(root, "source.pdf");
+  // Several read buffers, including a short final chunk.
+  const data = Buffer.alloc(3 * 512 * 1024 + 13);
+  for (let i = 0; i < data.length; i++) data[i] = i % 251;
+  fs.writeFileSync(source, data);
+  const digest = createHash("sha256").update(data).digest("hex");
+  const thumb = Buffer.from("preview");
+  const committed = await store.commitPDFFile(source, async (staged) => {
+    fs.writeFileSync(source, "changed in Finder");
+    assert.deepEqual(fs.readFileSync(staged), data);
+    const stage = path.dirname(staged);
+    assert.match(path.basename(stage), /^\.tmp-/);
+    assert.deepEqual(fs.readdirSync(path.dirname(stage)), [
+      path.basename(stage),
+    ]);
+    // A crash at this point would leave a recognizable, removable stage.
+    const backup = path.join(root, path.basename(stage));
+    fs.cpSync(stage, backup, { recursive: true });
+    fs.utimesSync(backup, 1, 1);
+    sweepStaleStaging(root, path.basename(stage));
+    assert.ok(!fs.existsSync(backup));
+    return thumb;
+  });
+  const meta = store.meta(committed.id);
+  assert.equal(meta.sha256, digest);
+  assert.equal(meta.source.file, source);
+  assert.equal(meta.text.status, "pending");
+  assert.ok(committed.id.endsWith("-" + digest.slice(0, 4)));
+  assert.deepEqual(fs.readdirSync(committed.dir).sort(), [
+    "content.pdf",
+    "meta.json",
+    "thumb.jpg",
+  ]);
+  assert.deepEqual(
+    fs.readFileSync(path.join(committed.dir, "content.pdf")),
+    data,
+  );
+  assert.deepEqual(
+    fs.readFileSync(path.join(committed.dir, "thumb.jpg")),
+    thumb,
+  );
+});
+
+test("streaming errors clean up the stage without publishing anything", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new CaptureStore(root);
+  const source = path.join(root, "missing.pdf");
+  const now = new Date(2026, 6, 16, 12, 34, 56);
+  const day = path.join(root, "2026-07-16");
+  await assert.rejects(store.commitPDFFile(source, undefined, now), {
+    code: "ENOENT",
+  });
+  assert.deepEqual(fs.readdirSync(day), []);
+  fs.writeFileSync(source, "data");
+  await assert.rejects(
+    store.commitPDFFile(
+      source,
+      async () => {
+        throw new Error("interrupted");
+      },
+      now,
+    ),
+    /interrupted/,
+  );
+  assert.deepEqual(fs.readdirSync(day), []);
+});
+
+test("streamed and buffered PDFs share atomic collision handling", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new CaptureStore(root);
+  const source = path.join(root, "same.pdf");
+  const now = new Date(2026, 6, 16, 12, 34, 56);
+  const data = Buffer.from("same bytes");
+  fs.writeFileSync(source, data);
+  const first = store.commit(
+    {
+      kind: "pdf",
+      primary: { name: "content.pdf", data },
+      text: { status: "pending" },
+    },
+    now,
+  );
+  const copies = await Promise.all([
+    store.commitPDFFile(source, undefined, now),
+    store.commitPDFFile(source, undefined, now),
+  ]);
+  assert.deepEqual(copies.map((c) => c.id).sort(), [
+    first.id + "-2",
+    first.id + "-3",
+  ]);
+  for (const copy of [first, ...copies]) {
+    assert.equal(store.meta(copy.id).id, copy.id);
+    assert.deepEqual(fs.readFileSync(path.join(copy.dir, "content.pdf")), data);
+  }
 });
 
 test("a bundle written by something else reads back unchanged", () => {
@@ -88,7 +190,15 @@ test("same-second same-content commits get unique suffixed ids", () => {
 test("invalid filenames and traversal ids are rejected", () => {
   const root = tempRoot();
   const store = new CaptureStore(root);
-  for (const name of ["../escape", "nested/file", "meta.json", ".", "..", ""]) {
+  for (const name of [
+    "../escape",
+    "nested/file",
+    "meta.json",
+    ".cptr-staging",
+    ".",
+    "..",
+    "",
+  ]) {
     assert.throws(() =>
       store.commit({
         kind: "clipboard",
@@ -118,6 +228,10 @@ test("no tmp staging dirs remain after commit", () => {
   });
   const entries = fs.readdirSync(path.dirname(committed.dir));
   assert.ok(entries.every((e) => !e.startsWith(".tmp-")));
+  assert.deepEqual(fs.readdirSync(committed.dir).sort(), [
+    "content.txt",
+    "meta.json",
+  ]);
   fs.rmSync(root, { recursive: true, force: true });
 });
 

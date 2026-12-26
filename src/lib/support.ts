@@ -6,6 +6,7 @@ import {
 } from "@raycast/api";
 import { runAppleScript } from "@raycast/utils";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
@@ -158,16 +159,18 @@ export function newGroupID(): string {
 const guardCache = new Cache({ namespace: "freshness" });
 const WEB_TTL_MS = 600_000;
 
-export function isFreshURL(url: string): boolean {
-  const at = guardCache.get(dedupeKey(url));
+export function isFreshURL(root: string, url: string): boolean {
+  const at = guardCache.get(dedupeKey(root, url));
   return !!at && Date.now() - Number(at) < WEB_TTL_MS;
 }
 
-export function recordURL(url: string): void {
-  guardCache.set(dedupeKey(url), String(Date.now()));
+export function recordURL(root: string, url: string): void {
+  guardCache.set(dedupeKey(root, url), String(Date.now()));
 }
 
-/** Fragment variants are the same document for dedupe purposes. */
-function dedupeKey(url: string): string {
-  return url.split("#")[0];
+/** Keep the full URL including hash routes, without storing it in plaintext. */
+function dedupeKey(root: string, url: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([root, url]))
+    .digest("hex");
 }

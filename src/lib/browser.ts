@@ -1,6 +1,6 @@
 // Live-tab content via the Raycast Browser Extension: reader-mode markdown +
 // plain text of the page the user actually sees (logged-in state included).
-// Everything degrades to undefined — callers decide what to do without it.
+// A failed read of a known tab is distinct from a URL with no open tab.
 
 import { BrowserExtension, environment } from "@raycast/api";
 import { browserTabURL, isBrowser, userFrontmostApp } from "./support";
@@ -18,6 +18,8 @@ export interface ActiveTab {
   title?: string;
   /** Set when the Browser Extension can see this tab (and so read it). */
   tabId?: number;
+  /** The extension was available but couldn't list the open tabs. */
+  lookupFailed?: boolean;
 }
 
 export function canReadTabs(): boolean {
@@ -33,44 +35,37 @@ export async function activeTab(): Promise<ActiveTab | undefined> {
   if (isBrowser(app.bundleId)) {
     const url = await browserTabURL(app.bundleId);
     if (!url) return undefined;
-    const tab = tabForURL(await extensionTabs(), url);
-    return { url, title: tab?.title, tabId: tab?.id };
+    return resolveTab(url);
   }
-  const tab = soleActiveTab(await extensionTabs());
+  const tab = soleActiveTab((await extensionTabs()) ?? []);
   return tab && { url: tab.url, title: tab.title, tabId: tab.id };
 }
 
-/** Live content of `tab`, when the Browser Extension can see it. */
-export async function readActiveTab(
-  tab: ActiveTab,
-): Promise<TabContent | undefined> {
-  if (tab.tabId === undefined) return undefined;
-  return readTab(tab.tabId, tab.url, tab.title);
+export async function resolveTab(url: string): Promise<ActiveTab> {
+  const tabs = await extensionTabs();
+  if (!tabs) return { url, lookupFailed: true };
+  const tab = tabForURL(tabs, url);
+  return { url, title: tab?.title, tabId: tab?.id };
 }
 
-/** Live content for a specific URL, when that URL is open in some tab. */
-export async function tabContentForURL(
-  url: string,
-): Promise<TabContent | undefined> {
-  const tab = tabForURL(await extensionTabs(), url);
-  return tab && readTab(tab.id, tab.url, tab.title);
-}
-
-async function extensionTabs(): Promise<BrowserExtension.Tab[]> {
+async function extensionTabs(): Promise<BrowserExtension.Tab[] | undefined> {
   if (!canReadTabs()) return [];
   try {
     return await BrowserExtension.getTabs();
   } catch (err) {
     console.error("browser extension unavailable:", err);
-    return []; // extension not installed / declined / browser closed
+    return undefined;
   }
 }
 
-async function readTab(
-  tabId: number,
-  url: string,
-  title?: string,
-): Promise<TabContent | undefined> {
+/** Read both representations from the same tab. A navigation or a closed tab
+ * must never pair another page's content with the original URL. */
+export async function readActiveTab({
+  tabId,
+  url,
+  title,
+}: ActiveTab): Promise<TabContent | undefined> {
+  if (tabId === undefined) return undefined;
   const [markdown, text] = await Promise.all([
     BrowserExtension.getContent({ format: "markdown", tabId }).catch(
       () => undefined,
@@ -79,10 +74,16 @@ async function readTab(
       () => undefined,
     ),
   ]);
+  const current = (await extensionTabs())?.find((tab) => tab.id === tabId);
+  if (current?.url !== url) {
+    throw new Error(
+      "Couldn't verify the original browser tab. Focus the page and try again.",
+    );
+  }
   if (!markdown?.trim() && !text?.trim()) return undefined;
   return {
     url,
-    title,
+    title: current.title ?? title,
     markdown: markdown?.trim() || undefined,
     text: text?.trim() || undefined,
   };

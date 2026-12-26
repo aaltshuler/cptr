@@ -53,7 +53,8 @@ export async function extractPDFMarkdown(
 ): Promise<string | undefined> {
   const pdf2md =
     require("@opendocsg/pdf2md") as typeof import("@opendocsg/pdf2md").default;
-  return tidyPDFMarkdown(await pdf2md(new Uint8Array(data)));
+  // pdf2md already copies the input before handing it to pdf.js.
+  return tidyPDFMarkdown(await pdf2md(data));
 }
 
 /** pdf2md's output made fit to keep: page-break markers and control

@@ -9,7 +9,8 @@ import {
   BundleEntry,
   collapseGroups,
   entryTitle,
-  matchSnippet,
+  scanSearchRows,
+  searchDetail,
   parseQuery,
   queryTerms,
   readBundleText,
@@ -139,23 +140,114 @@ test("preview never ends with a broken multibyte character", () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("stale staging directories are swept during scan, fresh ones kept", () => {
+test("a scan removes only stale staging owned by cptr", (t) => {
   const root = tempRoot();
-  writeBundle(root, "2026-07-16/120000-abcd", "selection", {
-    "content.txt": "keep",
-  });
-  const dayDir = path.join(root, "2026-07-16");
-  const stale = path.join(dayDir, ".tmp-old");
-  const fresh = path.join(dayDir, ".tmp-new");
-  fs.mkdirSync(stale);
-  fs.mkdirSync(fresh);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const day = path.join(root, "2026-07-16");
+  fs.mkdirSync(day);
   const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
-  fs.utimesSync(stale, old, old);
+  const stage = (suffix: string, marker = true, parent = day) => {
+    const name = `.tmp-120000-abcd-123-${suffix}`;
+    const dir = path.join(parent, name);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "content.txt"), "kept unless staging");
+    if (marker) fs.writeFileSync(path.join(dir, ".cptr-staging"), name);
+    fs.utimesSync(dir, old, old);
+    return dir;
+  };
+  const stale = stage("Old123");
+  const fresh = stage("New123");
+  fs.utimesSync(fresh, new Date(), new Date());
+  const unowned = stage("NoMark", false);
+  const repurposed = stage("Nested");
+  fs.mkdirSync(path.join(repurposed, "notes"));
+  fs.utimesSync(repurposed, old, old);
+  const wrongMarker = stage("Wrong1");
+  fs.writeFileSync(path.join(wrongMarker, ".cptr-staging"), "mismatch");
+  const other = path.join(day, ".tmp-old");
+  fs.mkdirSync(other);
+  fs.utimesSync(other, old, old);
+  const file = path.join(day, ".tmp-notes");
+  fs.writeFileSync(file, "unrelated file");
+  fs.utimesSync(file, old, old);
+
+  // A linked day must not cause a sweep inside the target directory.
+  const outside = path.join(root, "other");
+  fs.mkdirSync(outside);
+  const linkedStage = stage("Linked", true, outside);
+  fs.symlinkSync(outside, path.join(root, "2026-07-15"), "dir");
+  const link = path.join(day, path.basename(linkedStage));
+  fs.symlinkSync(linkedStage, link, "dir");
+  const linkedMarker = stage("Marker", false);
+  const target = path.join(outside, "marker");
+  fs.writeFileSync(target, path.basename(linkedMarker));
+  fs.symlinkSync(target, path.join(linkedMarker, ".cptr-staging"));
+  fs.utimesSync(linkedMarker, old, old);
 
   scanBundles(root);
-  assert.ok(!fs.existsSync(stale));
-  assert.ok(fs.existsSync(fresh));
-  fs.rmSync(root, { recursive: true, force: true });
+  assert.equal(fs.existsSync(stale), false);
+  for (const dir of [
+    fresh,
+    unowned,
+    repurposed,
+    wrongMarker,
+    other,
+    link,
+    linkedStage,
+    linkedMarker,
+  ])
+    assert.ok(fs.existsSync(dir), dir);
+  assert.equal(fs.readFileSync(file, "utf8"), "unrelated file");
+  assert.ok(fs.existsSync(path.join(repurposed, "content.txt")));
+});
+
+test("damaged sidecars, mismatched IDs and links do not poison healthy captures", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const good = writeBundle(root, "2026-07-16/120000-aaaa", "selection", {
+    "content.txt": "kept",
+  });
+  const broken = writeBundle(root, "2026-07-16/130000-bbbb", "selection", {
+    "content.txt": "broken",
+  });
+  const sidecar = path.join(broken.dir, "meta.json");
+  for (const change of [
+    { v: 2 },
+    { id: good.meta.id },
+    { kind: "unknown" },
+    { created: "oops" },
+    { sha256: 0 },
+    { tags: [null] },
+    { tags: "tag" },
+    { source: null },
+    { source: { windowTitle: {} } },
+    { text: undefined },
+    { text: { status: "wat" } },
+    { text: { status: "done", method: 2 } },
+    { group: 1 },
+  ]) {
+    fs.writeFileSync(sidecar, JSON.stringify({ ...broken.meta, ...change }));
+    const entries = scanBundles(root);
+    assert.deepEqual(entries.map(entryTitle), ["kept"]);
+    assert.equal((await searchBundles(entries, "kept")).length, 1);
+  }
+
+  // Even a matching sidecar must not redirect the scan outside the archive.
+  const outside = path.join(root, "outside.json");
+  fs.writeFileSync(outside, JSON.stringify(broken.meta));
+  fs.unlinkSync(sidecar);
+  fs.symlinkSync(outside, sidecar);
+  assert.deepEqual(scanBundles(root).map(entryTitle), ["kept"]);
+  fs.unlinkSync(sidecar);
+  fs.renameSync(outside, sidecar);
+  const content = path.join(broken.dir, "content.txt");
+  fs.unlinkSync(content);
+  fs.symlinkSync(path.join(good.dir, "content.txt"), content);
+  assert.deepEqual(scanBundles(root).map(entryTitle), ["kept"]);
+  fs.unlinkSync(content);
+  fs.renameSync(broken.dir, outside);
+  fs.symlinkSync(outside, broken.dir, "dir");
+  assert.deepEqual(scanBundles(root).map(entryTitle), ["kept"]);
 });
 
 test("search corpus is capped per file; full copy still reads everything", async () => {
@@ -304,19 +396,96 @@ test("snippetAround treats terms literally and reports no hit as undefined", () 
   assert.equal(snippetAround("abc", []), undefined);
 });
 
-test("matchSnippet finds a hit deep in the file; metadata-only matches have none", async () => {
+test("search defers previews, keeps row titles and reads deep hits only for the selected capture", async (t) => {
   const root = tempRoot();
-  const entry = writeBundle(root, "2026-07-16/120000-abcd", "selection", {
-    "content.txt": `${"filler ".repeat(1_000)}Needle here`,
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const first = "First line " + "a".repeat(120);
+  writeBundle(root, "2026-07-16/120000-abcd", "selection", {
+    "content.txt": `\n${first}\n${"filler ".repeat(1_000)}Needle here`,
   });
-  const contentPath = path.join(entry.dir, "content.txt");
-  assert.equal((await matchSnippet(contentPath, "needle"))?.match, "Needle");
-  assert.equal(await matchSnippet(contentPath, "selection"), undefined);
+  const pdf = writeBundle(root, "2026-07-16/120001-abcd", "pdf", {
+    "content.pdf": "%PDF",
+    "content.txt": "Searchable words",
+    "content.md": "# Document\n\nUseful details",
+  });
+  pdf.meta.source.file = "document.pdf";
+  fs.writeFileSync(path.join(pdf.dir, "meta.json"), JSON.stringify(pdf.meta));
+  const rows = await scanSearchRows(root);
+  const [document, selection] = rows;
+  assert.deepEqual(rows.map(entryTitle), scanBundles(root).map(entryTitle));
+  assert.equal(document.markdownPreview, undefined);
+  assert.equal(document.contentPreview, undefined);
+  assert.equal(selection.contentPreview, first.slice(0, 80));
+  assert.deepEqual(await searchBundles(rows, "needle"), [selection]);
+  const selected = await searchDetail(selection, "needle");
+  assert.equal(selected?.snippet?.match, "Needle");
+  assert.ok(selected?.preview.contentPreview?.includes("filler"));
   assert.equal(
-    await matchSnippet(path.join(root, "missing.txt"), "needle"),
+    (await searchDetail(selection, "selection"))?.snippet,
     undefined,
   );
-  fs.rmSync(root, { recursive: true, force: true });
+  const detail = await searchDetail(document, "kind:pdf");
+  assert.equal(detail?.preview.markdownPreview, "# Document\n\nUseful details");
+  assert.equal(detail?.snippet, undefined);
+  assert.equal(
+    (await searchDetail(document, "words"))?.snippet?.match,
+    "words",
+  );
+  assert.equal(document.markdownPreview, undefined);
+  fs.unlinkSync(document.markdownPath!);
+  assert.equal(
+    (await searchDetail(document, ""))?.preview.contentPreview,
+    "Searchable words",
+  );
+  fs.unlinkSync(document.contentPath!);
+  assert.equal((await searchDetail(document, "needle"))?.snippet, undefined);
+  assert.equal(await searchDetail(undefined, ""), undefined);
+});
+
+test("superseded queries stop scheduling work and a new query still succeeds", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeBundle(root, "2026-07-16/120000-abcd", "selection", {
+    "content.txt": "Needle",
+  });
+  const [entry] = await scanSearchRows(root);
+  const stop = new AbortController();
+  let visits = 0;
+  const watched = {
+    ...entry,
+    get meta() {
+      visits++;
+      return entry.meta;
+    },
+  };
+  const old = searchBundles(Array(200).fill(watched), "old", stop.signal);
+  const started = visits;
+  assert.ok(started > 0 && started < 200);
+  stop.abort();
+  await assert.rejects(old, { name: "AbortError" });
+  assert.equal(visits, started);
+  assert.deepEqual(await searchBundles([entry], "needle"), [entry]);
+});
+
+test("search yields to the event loop while scanning and keeps newest-first order", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (let i = 0; i < 75; i++) {
+    writeBundle(
+      root,
+      "2026-07-16/120000-" + i.toString(16).padStart(4, "0"),
+      "selection",
+      { "content.txt": "line" },
+    );
+  }
+  let yielded = false;
+  setImmediate(() => {
+    yielded = true;
+  });
+  const entries = await scanSearchRows(root);
+  assert.ok(yielded);
+  assert.equal(entries.length, 75);
+  assert.equal(entries.at(-1)?.meta.id, "2026-07-16/120000-0000");
 });
 
 test("parseQuery separates words from kind:, app: and tag: filters", () => {
@@ -350,7 +519,7 @@ test("filters narrow a search by kind, app and tag; words still match text", asy
   };
   make("2026-07-16/120001-aaaa", "pdf", "routing paper", {
     source: { app: "com.google.Chrome", appName: "Google Chrome" },
-    tags: ["Agents", "memory"],
+    tags: ["Agents", "memory", "to read"],
   });
   make("2026-07-16/120002-bbbb", "webpage", "routing blog post", {
     source: { app: "com.apple.Safari", appName: "Safari" },
@@ -372,6 +541,10 @@ test("filters narrow a search by kind, app and tag; words still match text", asy
   assert.deepEqual(await ids("app:com.apple"), ["bbbb", "cccc"]);
   assert.deepEqual(await ids("tag:agents"), ["aaaa", "bbbb"]);
   assert.deepEqual(await ids("tag:agents tag:memory"), ["aaaa"]);
+  assert.deepEqual(await ids('tag:"To Read" tag:memory routing'), ["aaaa"]);
+  assert.deepEqual(await ids('tag:"to read" app:"Google Chrome"'), ["aaaa"]);
+  assert.deepEqual(await ids('tag:"to read" app:safari'), []);
+  assert.deepEqual(queryTerms('tag:"to read" kind:pdf graph'), ["graph"]);
   assert.deepEqual(await ids("routing kind:web"), ["bbbb"]);
   assert.deepEqual(await ids("routing kind:sel"), []);
   assert.deepEqual(await ids("kind:pdf app:safari"), []);
