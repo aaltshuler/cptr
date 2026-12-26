@@ -13,10 +13,21 @@ type Row = {
   count?: number;
 };
 
+function cellText(value: string) {
+  const clip = document.createElement("span");
+  clip.className = "cell-text";
+  const text = document.createElement("span");
+  text.textContent = value;
+  clip.append(text);
+  return clip;
+}
+
 function showCount(row: Row, count?: number) {
   row.count = count;
   const cell = row.highlights;
-  cell.textContent = count === undefined ? "—" : count.toLocaleString();
+  cell.replaceChildren(
+    cellText(count === undefined ? "—" : count.toLocaleString()),
+  );
   cell.toggleAttribute("data-unknown", count === undefined);
   cell.title =
     count === undefined
@@ -77,18 +88,16 @@ function bookRow({
   checkbox.className = "lq-check";
   checkbox.type = "checkbox";
   checkbox.value = asin;
-  const name = document.createElement("span");
-  name.textContent = title || asin;
-  label.append(checkbox, cover(coverId), name);
+  label.append(checkbox, cover(coverId), cellText(title || asin));
   heading.append(label);
   const by = document.createElement("td");
   by.className = "author";
   by.id = "author-" + asin;
-  by.textContent = author || "Unknown author";
+  by.append(cellText(author || "Unknown author"));
   const edition = document.createElement("td");
   edition.className = "asin lq-meta lq-numeric";
   edition.id = "edition-" + asin;
-  edition.textContent = asin;
+  edition.append(cellText(asin));
   const highlights = document.createElement("td");
   highlights.id = "highlights-" + asin;
   highlights.className = "highlights lq-meta lq-numeric";
@@ -97,6 +106,15 @@ function bookRow({
     [by.id, edition.id, highlights.id].join(" "),
   );
   element.append(heading, by, edition, highlights);
+  // The checkbox label covers the whole row. Only measure the hovered row.
+  element.onpointerenter = () => {
+    label.title = [...element.querySelectorAll<HTMLElement>(".cell-text")]
+      .filter(
+        (clip) => clip.firstElementChild!.clientHeight > clip.clientHeight,
+      )
+      .map((clip) => clip.textContent)
+      .join("\n");
+  };
   const row = {
     asin,
     search: normalize([title, author, asin].join(" ")),

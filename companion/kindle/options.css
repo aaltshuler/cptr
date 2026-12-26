@@ -178,6 +178,27 @@ main {
   position: relative;
   overflow-wrap: anywhere;
 }
+.cell-text {
+  display: block;
+  min-inline-size: 0;
+  max-block-size: 2lh;
+  overflow: clip;
+  pointer-events: none;
+}
+.cell-text > span {
+  display: block;
+  /* The inner span keeps its natural height. Protect its first and last
+     lines so the second line fades only when a third line exists. */
+  --fade:
+    linear-gradient(
+      #000 1lh,
+      transparent 1lh calc(100% - 1lh),
+      #000 calc(100% - 1lh)
+    ),
+    linear-gradient(to right, #000 max(60%, 100% - 5em), transparent);
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
 .book th label {
   display: flex;
   align-items: center;

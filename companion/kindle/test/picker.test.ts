@@ -362,6 +362,39 @@ test("the library keeps accessible title, author and edition columns through a s
   assert.ok(check(0).checked && !check(2).checked);
 });
 
+test("clipped cells keep the full text searchable and reveal only overflow on hover", async (t) => {
+  const { get, host, filter, click } = page(t, null);
+  const title = "A long title ".repeat(12) + "with an afterword";
+  const author = "A. Writer, ".repeat(10) + "B. Editor";
+  host.shelf = { books: [{ ...shelf[0], title, author }, shelf[1]] };
+  host.read = () => counted(2);
+  await initPicker();
+  filter("afterword editor");
+  assert.equal(get("matchCount").textContent, "1 book shown");
+  await click("countBooks");
+  const row = get("bookList").querySelector("tr")!;
+  const label = row.querySelector("label")!;
+  const cells = [...row.querySelectorAll(".cell-text")];
+  assert.deepEqual(
+    cells.map((cell) => cell.textContent),
+    [title, author, shelf[0].asin, "2"],
+  );
+
+  // Linkedom has no layout. Simulate a resize that makes the author fit.
+  let authorHeight = 80;
+  for (const [i, cell] of cells.entries()) {
+    Object.defineProperty(cell, "clientHeight", { value: 40 });
+    Object.defineProperty(cell.firstElementChild!, "clientHeight", {
+      get: () => [60, authorHeight, 20, 20][i],
+    });
+  }
+  row.onpointerenter!.call(row, {} as PointerEvent);
+  assert.equal(label.title, title + "\n" + author);
+  authorHeight = 40;
+  row.onpointerenter!.call(row, {} as PointerEvent);
+  assert.equal(label.title, title);
+});
+
 test("Select all takes a fixed snapshot and Select none clears all books even through a filter", async (t) => {
   const { get, button, click, filter, sent, host } = page(t, null);
   await initPicker();
