@@ -180,20 +180,43 @@ test(
     const pending = assert.rejects(first.read(request), /disconnected/);
     const old = (await frames.next()).value;
     const other = notebook(socketPath);
-    await assert.rejects(other.read(request), /Another Kindle import/);
+    const busy = "Another Kindle import is running.";
+    await assert.rejects(other.read(request), { message: busy });
     other.close();
     first.close();
     await pending;
-    const next = notebook(socketPath);
-    const result = next.read(request);
-    const current = (await frames.next()).value;
-    assert.notEqual(current.seq, old.seq);
-    host.stdin.write(
-      encodeFrame({ seq: old.seq, reply: { error: "Unexpected late reply" } }),
-    );
-    host.stdin.write(encodeFrame({ seq: current.seq, reply: { page: shelf } }));
-    assert.deepEqual(await result, shelf);
-    next.close();
+
+    // The local read ends before the host necessarily sees the socket close.
+    // Retry only an explicit busy reply. The next frame confirms admission.
+    async function readAfterRelease() {
+      for (;;) {
+        t.signal.throwIfAborted();
+        const next = notebook(socketPath);
+        try {
+          return await next.read(request);
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== busy) throw error;
+        } finally {
+          next.close();
+        }
+      }
+    }
+    const [result] = await Promise.all([
+      readAfterRelease(),
+      frames.next().then(({ value: current }) => {
+        assert.notEqual(current.seq, old.seq);
+        host.stdin.write(
+          encodeFrame({
+            seq: old.seq,
+            reply: { error: "Unexpected late reply" },
+          }),
+        );
+        host.stdin.write(
+          encodeFrame({ seq: current.seq, reply: { page: shelf } }),
+        );
+      }),
+    ]);
+    assert.deepEqual(result, shelf);
   },
 );
 
