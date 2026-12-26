@@ -24,4 +24,5 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx eslint .
       - run: npx prettier --check "src/**/*.{ts,tsx}" "companion/kindle/{src,test,cli}/*.ts" "companion/kindle/scripts/*.mjs" "companion/kindle/*.{json,html,css}"
-      - run: npx ray build -e dist
+      - name: Build Raycast and exercise the packaged PDF readers
+        run: npm run test:package

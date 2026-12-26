@@ -2,12 +2,9 @@
 // pdf.js) reads the text; pdf2md, on the same engine, guesses headings and
 // lists from font sizes.
 //
-// Both are loaded inside the functions, on first use, because pdf.js is the
-// largest thing the extension carries. They are loaded with require() and not
-// import() because pdf2md requires unpdf's CommonJS build: an import() of
-// unpdf brings its ESM build in as well, and with two builds of one package
-// the Raycast bundler stops packaging it as a single lazily loaded file and
-// inlines pdf.js into every command.
+// Load on first use. The npm override makes pdf2md and this module resolve
+// the same unpdf release. Otherwise Raycast inlines multiple PDF.js builds
+// into each command. The package smoke test checks the shipped modules.
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 
