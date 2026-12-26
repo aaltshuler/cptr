@@ -38,7 +38,7 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   const runtime = {
     id,
     getURL,
-    getManifest: () => ({ version: "0.2.0" }),
+    getManifest: () => ({ version: "0.3.0" }),
     onInstalled: { addListener() {} },
     onStartup: {
       addListener(listener: typeof startup) {
@@ -133,6 +133,17 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   await import("../src/worker.js");
   startup();
   receive({ ready: true });
+  respond = (message) => {
+    const { controlId, command } = message as {
+      controlId: number;
+      command: unknown;
+    };
+    assert.deepEqual(command, { type: "status" });
+    receive({
+      controlId,
+      result: { selection: null, destination: "/archive/processed/kindle" },
+    });
+  };
   await import("../src/options.js");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(get("connection").textContent, "Local helper connected");
@@ -140,7 +151,12 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   assert.equal(copied, "cptr kindle new");
   // Linkedom doesn't implement native constraint validation.
   (get("expected") as HTMLInputElement).reportValidity = () => true;
-  assert.equal(requests, 0);
+  // Opening the library reads the shelf. Diagnostics and copied reports
+  // remain separate from the title list and never contain notebook text.
+  assert.equal(requests, 1);
+  assert.match(get("bookList").textContent!, /Private title/);
+  assert.doesNotMatch(document.body.textContent!, /Private quote/);
+  requests = 0;
   await click("sample");
   assert.equal(requests, 2);
   assert.equal(get("books").textContent, "1");
@@ -148,7 +164,10 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   await click("copy");
   assert.match(JSON.parse(copied).result, /sample checked/i);
   assert.equal(JSON.parse(copied).highlights, 1);
-  assert.doesNotMatch(copied + document.body.textContent, /Private|B001234567/);
+  assert.doesNotMatch(
+    copied + get("results").textContent,
+    /Private|B001234567/,
+  );
   responseMode = "missing-marker";
   await click("full");
   await click("copy");
@@ -173,7 +192,7 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     assert.match(JSON.parse(copied).result, reason);
     assert.equal(JSON.parse(copied).requests, 1);
     assert.doesNotMatch(
-      copied + document.body.textContent,
+      copied + get("results").textContent,
       /Private|B001234567/,
     );
   }
@@ -206,5 +225,8 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     },
   });
   await click("copy");
-  assert.doesNotMatch(copied + document.body.textContent, /Private|B001234567/);
+  assert.doesNotMatch(
+    copied + get("results").textContent,
+    /Private|B001234567/,
+  );
 });

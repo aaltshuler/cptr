@@ -1,0 +1,345 @@
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseHTML } from "linkedom";
+import { initPicker } from "../src/picker.js";
+import {
+  isControl,
+  isControlResult,
+  type Control,
+  type ControlResult,
+  type Selection,
+} from "../src/selection.js";
+
+const shelf = [
+  { asin: "B000000001", title: "An Odd Book", author: "Éva Adams" },
+  { asin: "B000000002", title: "Mixed Case", author: "A. Writer" },
+  { asin: "B000000003", title: "An Odd Book", author: "<img src='book'>" },
+];
+const destination = "/tmp/example/processed/kindle";
+function page(t: TestContext, selection: Selection) {
+  const { document } = parseHTML(
+    readFileSync(new URL("../options.html", import.meta.url), "utf8"),
+  );
+  const get = (id: string) => document.getElementById(id)!;
+  const button = (id: string) => get(id) as HTMLButtonElement;
+  const click = (id: string) => {
+    const target = button(id);
+    assert.ok(!target.disabled, id + " should be enabled");
+    return target.onclick!.call(target, {} as PointerEvent);
+  };
+  const check = (index: number) =>
+    get("bookList").querySelectorAll("input")[index];
+  const choose = (index: number) => {
+    const box = check(index);
+    assert.ok(!box.disabled);
+    box.checked = !box.checked;
+    box.onchange!.call(box, {} as Event);
+  };
+  const filter = (query: string) => {
+    const field = get("filter") as HTMLInputElement;
+    field.value = query;
+    field.oninput!.call(field, {} as InputEvent);
+  };
+  const sent: Control[] = [];
+  const host = {
+    shelf: { books: shelf } as { books: typeof shelf } | { error: string },
+    result: { selection, destination } as ControlResult,
+    async sendMessage(message: { action: string; command: Control }) {
+      if (message.action === "library") return host.shelf;
+      assert.equal(message.action, "control");
+      assert.ok(isControl(message.command));
+      sent.push(message.command);
+      const command = message.command;
+      if (command.type === "save" && !("error" in host.result))
+        host.result = { selection: command.selection, destination };
+      return host.result;
+    },
+  };
+  for (const [key, value] of Object.entries({
+    document,
+    chrome: { runtime: host },
+  })) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, key, before);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  return { get, button, click, check, choose, filter, sent, host };
+}
+
+test("filtering and bulk edits preserve hidden choices and save only IDs", async (t) => {
+  const { get, button, click, check, choose, filter, sent } = page(t, null);
+  await initPicker();
+  assert.equal(get("scope").textContent, "All 3 books");
+  assert.equal(get("bookList").querySelectorAll("img").length, 0);
+  await click("chooseBooks");
+  assert.equal(get("scope").textContent, "0 of 3 selected");
+  assert.ok(button("sync").disabled);
+  filter("eva adams");
+  assert.equal(get("matchCount").textContent, "1 book shown");
+  await click("selectMatches");
+  filter("b000000002");
+  choose(1);
+  filter("odd_book");
+  assert.equal(get("matchCount").textContent, "2 books shown");
+  await click("selectMatches");
+  await click("clearMatches");
+  assert.ok(!check(0).checked && check(1).checked && !check(2).checked);
+  assert.deepEqual(sent, [{ type: "status" }]);
+  filter("");
+  await click("selectedOnly");
+  assert.equal(get("matchCount").textContent, "1 book shown");
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: ["B000000002"] });
+  assert.equal(get("destination").textContent, destination);
+  await click("preview");
+  assert.deepEqual(sent.at(-1), {
+    type: "sync",
+    selection: ["B000000002"],
+    dryRun: true,
+  });
+  await click("sync");
+  assert.deepEqual(sent.at(-1), {
+    type: "sync",
+    selection: ["B000000002"],
+    dryRun: false,
+  });
+  await click("allBooks");
+  assert.ok(button("preview").disabled);
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: null });
+  assert.equal(button("sync").textContent, "Sync all");
+});
+
+test("Select all takes a fixed snapshot and Select none clears all books even through a filter", async (t) => {
+  const { get, button, click, filter, sent, host } = page(t, null);
+  await initPicker();
+  assert.ok(!get("bulk").hidden && get("matches").hidden);
+  assert.ok(!button("selectAll").disabled && !button("selectNone").disabled);
+  filter("eva");
+  assert.equal(get("matches").hidden, false);
+  await click("selectAll");
+  assert.equal(get("scope").textContent, "3 of 3 selected");
+  assert.ok(button("sync").disabled);
+  await click("save");
+  assert.deepEqual(sent.at(-1), {
+    type: "save",
+    selection: shelf.map((book) => book.asin),
+  });
+  host.shelf = {
+    books: [...shelf, { asin: "B000000004", title: "New", author: "Test" }],
+  };
+  await click("refresh");
+  assert.equal(get("scope").textContent, "3 of 4 selected");
+  await click("allBooks");
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: null });
+  await click("selectNone");
+  assert.equal(get("scope").textContent, "0 of 4 selected");
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: [] });
+});
+
+test("Select none removes unavailable choices and exits Selected only", async (t) => {
+  const { get, button, click, sent } = page(t, [shelf[1].asin, "B000000004"]);
+  await initPicker();
+  await click("selectedOnly");
+  assert.equal(get("matchCount").textContent, "1 book shown");
+  await click("selectNone");
+  assert.ok(get("missing").hidden);
+  assert.equal(button("selectedOnly").getAttribute("aria-pressed"), "false");
+  assert.equal(get("matchCount").textContent, "3 books shown");
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: [] });
+});
+
+test("Deselect shown in All books mode keeps the unfiltered books checked", async (t) => {
+  const { check, click, filter, sent } = page(t, null);
+  await initPicker();
+  filter("odd");
+  await click("clearMatches");
+  assert.ok(!check(0).checked && check(1).checked && !check(2).checked);
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: [shelf[1].asin] });
+});
+
+test("a full scan bypasses the index once for the saved scope", async (t) => {
+  const selection = [shelf[1].asin];
+  const { get, click, sent } = page(t, selection);
+  await initPicker();
+  const full = get("fullSync") as HTMLInputElement;
+  for (const id of ["preview", "sync"]) {
+    assert.ok(!full.disabled && !full.checked);
+    full.checked = true;
+    await click(id);
+    assert.deepEqual(sent.at(-1), {
+      type: "sync",
+      selection,
+      dryRun: id === "preview",
+      full: true,
+    });
+    assert.ok(!full.checked);
+  }
+  await click("sync");
+  assert.deepEqual(sent.at(-1), { type: "sync", selection, dryRun: false });
+});
+
+test("restores selection, keeps missing books until explicitly removed and treats empty as none", async (t) => {
+  const { get, button, click, check, choose, sent, host } = page(t, [
+    "B000000001",
+    "B000000007",
+  ]);
+  await initPicker();
+  assert.ok(check(0).checked && !check(1).checked);
+  assert.equal(get("missing").hidden, false);
+  choose(1);
+  await click("discard");
+  assert.equal(check(1).checked, false);
+  choose(2);
+  await click("save");
+  assert.deepEqual(sent.at(-1), {
+    type: "save",
+    selection: ["B000000001", "B000000003", "B000000007"],
+  });
+  await click("removeMissing");
+  await click("selectNone");
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: [] });
+  assert.ok(button("sync").disabled && button("preview").disabled);
+  host.shelf = { error: "Sign in to continue." };
+  await click("refresh");
+  assert.match(get("libraryStatus").textContent!, /Sign in/);
+  assert.ok(button("chooseBooks").disabled && button("save").disabled);
+  assert.equal(get("bookList").children.length, 0);
+  host.shelf = { books: shelf };
+  await click("refresh");
+  assert.equal(get("scope").textContent, "0 of 3 selected");
+});
+
+test("disconnect and failed saves never silently enable a broader import", async (t) => {
+  const { get, button, click, host, choose } = page(t, null);
+  host.result = { error: "Disconnected" };
+  await initPicker();
+  assert.equal(get("bookList").children.length, 3);
+  assert.ok(button("sync").disabled && button("save").disabled);
+  host.result = { selection: null, destination };
+  await click("reconnect");
+  choose(2);
+  host.result = { error: "Another import is running." };
+  await click("save");
+  assert.equal(get("changes").hidden, false);
+  assert.ok(button("sync").disabled);
+  assert.match(get("syncStatus").textContent!, /Another import/);
+});
+
+async function advance(t: TestContext, milliseconds = 1000) {
+  t.mock.timers.tick(milliseconds);
+  // A timer dispatches an asynchronous message to the native helper.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+test("sync polls for progress without resubmitting, then unlocks the shelf", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const selection = [shelf[1].asin];
+  const { host, sent, click, button, check, get } = page(t, selection);
+  await initPicker();
+  await click("selectedOnly");
+  host.result = {
+    selection,
+    destination,
+    job: { state: "running", message: "Starting" },
+  };
+  const started = click("sync");
+  const sync = button("sync");
+  assert.ok(sync.disabled);
+  // Ignore an already queued second click while the first reply is pending.
+  await sync.onclick!.call(sync, {} as PointerEvent);
+  await started;
+  const status = get("syncStatus");
+  assert.ok(status.hasAttribute("data-running"));
+  assert.ok(sync.disabled && button("preview").disabled && check(1).disabled);
+  assert.ok((get("fullSync") as HTMLInputElement).disabled);
+  assert.ok(button("selectAll").disabled && button("selectNone").disabled);
+  host.result.job = { state: "running", message: "Checking book 1 of 1" };
+  await advance(t);
+  assert.equal(status.textContent, "Checking book 1 of 1");
+  assert.equal(get("matchCount").textContent, "1 book shown");
+  host.result.job = { state: "done", message: "3 new highlights" };
+  await advance(t);
+  assert.equal(status.textContent, "3 new highlights");
+  assert.ok(!status.hasAttribute("data-running"));
+  assert.ok(
+    !sync.disabled && !button("preview").disabled && !check(1).disabled,
+  );
+  await advance(t, 5000);
+  assert.deepEqual(sent, [
+    { type: "status" },
+    { type: "sync", selection, dryRun: false },
+    { type: "status" },
+    { type: "status" },
+  ]);
+});
+
+test("reopening a running job resumes polling and allows an explicit preview after failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const selection = [shelf[0].asin];
+  const { host, sent, click, button, get } = page(t, selection);
+  host.result = {
+    selection,
+    destination,
+    job: { state: "running", message: "Reading books" },
+  };
+  await initPicker();
+  assert.ok(button("sync").disabled);
+  host.result.job = { state: "failed", message: "Sign in to continue." };
+  await advance(t);
+  const status = get("syncStatus");
+  assert.equal(status.textContent, "Sign in to continue.");
+  assert.ok(status.hasAttribute("data-error"));
+  assert.ok(!button("sync").disabled);
+  await advance(t, 5000);
+  assert.deepEqual(sent, [{ type: "status" }, { type: "status" }]);
+  host.result.job = { state: "running", message: "Previewing" };
+  await click("preview");
+  assert.deepEqual(sent.at(-1), { type: "sync", selection, dryRun: true });
+  assert.ok(!status.hasAttribute("data-error"));
+  host.result.job = { state: "done", message: "Dry run complete" };
+  await advance(t);
+  assert.equal(status.textContent, "Dry run complete");
+});
+
+test("reject invalid settings, extra command fields and malformed native replies", () => {
+  for (const selection of [
+    undefined,
+    {},
+    ["B000000001", "B000000001"],
+    ["bad"],
+    [12],
+    new Array(1),
+  ]) {
+    assert.equal(isControl({ type: "save", selection }), false);
+    assert.equal(isControlResult({ selection, destination }), false);
+  }
+  assert.equal(
+    isControl({ type: "sync", selection: null, dryRun: true, path: "/tmp" }),
+    false,
+  );
+  assert.equal(isControl({ type: "sync", selection: null }), false);
+  const sync = { type: "sync", selection: null, dryRun: false };
+  for (const full of [true, false]) assert.ok(isControl({ ...sync, full }));
+  for (const full of ["true", 1, undefined, null])
+    assert.ok(!isControl({ ...sync, full }));
+  assert.ok(!isControl({ ...sync, full: true, path: "/tmp" }));
+  assert.ok(!isControl({ type: "save", selection: null, full: true }));
+  assert.equal(
+    isControlResult({
+      selection: null,
+      destination,
+      job: { state: "unknown", message: "" },
+    }),
+    false,
+  );
+});

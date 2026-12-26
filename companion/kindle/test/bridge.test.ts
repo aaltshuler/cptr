@@ -12,9 +12,10 @@ import {
   writeFile,
   chmod,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { notebook } from "../cli/client.js";
+import { openIndex } from "../cli/index.js";
 import { decodeFrames, encodeFrame, parseRequest } from "../cli/protocol.js";
 
 test("native framing handles fragmented and coalesced UTF-8 messages", async () => {
@@ -180,20 +181,43 @@ test(
     const pending = assert.rejects(first.read(request), /disconnected/);
     const old = (await frames.next()).value;
     const other = notebook(socketPath);
-    await assert.rejects(other.read(request), /Another Kindle import/);
+    const busy = "Another Kindle import is running.";
+    await assert.rejects(other.read(request), { message: busy });
     other.close();
     first.close();
     await pending;
-    const next = notebook(socketPath);
-    const result = next.read(request);
-    const current = (await frames.next()).value;
-    assert.notEqual(current.seq, old.seq);
-    host.stdin.write(
-      encodeFrame({ seq: old.seq, reply: { error: "Unexpected late reply" } }),
-    );
-    host.stdin.write(encodeFrame({ seq: current.seq, reply: { page: shelf } }));
-    assert.deepEqual(await result, shelf);
-    next.close();
+
+    // The local read ends before the host necessarily sees the socket close.
+    // Retry only an explicit busy reply. The next frame confirms admission.
+    async function readAfterRelease() {
+      for (;;) {
+        t.signal.throwIfAborted();
+        const next = notebook(socketPath);
+        try {
+          return await next.read(request);
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== busy) throw error;
+        } finally {
+          next.close();
+        }
+      }
+    }
+    const [result] = await Promise.all([
+      readAfterRelease(),
+      frames.next().then(({ value: current }) => {
+        assert.notEqual(current.seq, old.seq);
+        host.stdin.write(
+          encodeFrame({
+            seq: old.seq,
+            reply: { error: "Unexpected late reply" },
+          }),
+        );
+        host.stdin.write(
+          encodeFrame({ seq: current.seq, reply: { page: shelf } }),
+        );
+      }),
+    ]);
+    assert.deepEqual(result, shelf);
   },
 );
 
@@ -272,5 +296,255 @@ test(
     assert.throws(() => notebook(socketPath), /private directory/);
     assert.equal((await start().exit)[0], 1);
     assert.equal(await readFile(socketPath, "utf8"), "keep");
+  },
+);
+
+async function controls(t: TestContext) {
+  const { connected, socketPath, env } = await fixture(t);
+  const { host, frames, exit } = await connected();
+  const target = join(env.CPTR_DIR, "processed/kindle");
+  let nextId = 0;
+  async function send(command: unknown, extra = {}) {
+    const controlId = ++nextId;
+    host.stdin.write(encodeFrame({ controlId, command, ...extra }));
+    const { value } = await frames.next();
+    assert.equal(value.controlId, controlId);
+    return value.result;
+  }
+  const status = () => send({ type: "status" });
+  async function finished() {
+    for (;;) {
+      t.signal.throwIfAborted();
+      const { job } = await status();
+      if (job.state !== "running") return job;
+    }
+  }
+  return {
+    host,
+    frames,
+    exit,
+    socketPath,
+    env,
+    target,
+    send,
+    status,
+    finished,
+  };
+}
+
+test(
+  "Chrome controls reject unexpected fields, stale choices and empty syncs",
+  { timeout: 10000 },
+  async (t) => {
+    const { host, socketPath, send, status, target, env } = await controls(t);
+    const selection = ["B000000001"];
+    const save = { type: "save", selection };
+    const sync = { type: "sync", selection, dryRun: false };
+    const initial = { selection: null, destination: target };
+    for (const controlId of [0, -1, 1.2, "1"]) {
+      host.stdin.write(encodeFrame({ controlId, command: save }));
+    }
+    assert.deepEqual(await status(), initial);
+    for (const command of [
+      { ...save, path: "/somewhere" },
+      { ...save, selection: ["incorrect"] },
+      { ...sync, selection: null, dryRun: "true" },
+      { ...sync, selection: null, title: "Book" },
+      { type: "run", command: "import" },
+    ]) {
+      assert.match((await send(command)).error, /Invalid/);
+    }
+    const local = notebook(socketPath);
+    const injected = { ...request, controlId: 9, command: save };
+    await assert.rejects(local.read(injected), /disconnected/);
+    local.close();
+    assert.deepEqual(await status(), initial);
+    assert.match((await send(sync)).error, /selection changed/);
+    assert.deepEqual(await send(save), { selection, destination: target });
+    for (const dryRun of [false, true]) {
+      assert.match(
+        (await send({ ...sync, dryRun, selection: null })).error,
+        /selection changed/,
+      );
+    }
+    assert.deepEqual(
+      (await send({ type: "save", selection: [] })).selection,
+      [],
+    );
+    assert.match(
+      (await send({ ...sync, selection: [] })).error,
+      /at least one/,
+    );
+    await assert.rejects(stat(env.CPTR_DIR), { code: "ENOENT" });
+  },
+);
+
+test(
+  "Chrome and Terminal share the saved selection and index, and a full sync rereads only selected books",
+  { timeout: 15000 },
+  async (t) => {
+    const { host, frames, send, status, finished, target, env, socketPath } =
+      await controls(t);
+    const asin = "B000000002";
+    const selection = [asin];
+    const annotatedDay = "2020-01-02";
+    const library = {
+      ...shelf,
+      books: [
+        ...shelf.books,
+        { asin, title: "Chosen", author: "Test", annotatedDay },
+      ],
+    };
+    const book = {
+      kind: "book",
+      rows: [
+        {
+          text: "Synthetic text",
+          location: "4",
+          page: "",
+          id: "row",
+          note: "",
+          color: "",
+        },
+      ],
+      next: "",
+      limit: "",
+      expected: 1,
+      limitWarning: false,
+    };
+    const save = { type: "save", selection };
+    assert.deepEqual(await send(save), { selection, destination: target });
+
+    // The client can finish before the host receives its socket close.
+    // Retry only the explicit refusal, never an accepted operation.
+    async function afterRelease(command: unknown) {
+      for (;;) {
+        t.signal.throwIfAborted();
+        const result = await send(command);
+        if (result.error !== "Another Kindle import is running.") return result;
+      }
+    }
+
+    async function serveBook() {
+      const { value } = await frames.next();
+      assert.deepEqual(value.request, { kind: "book", asin });
+      host.stdin.write(encodeFrame({ seq: value.seq, reply: { page: book } }));
+    }
+
+    for (const dryRun of [true, false]) {
+      const sync = { type: "sync", selection, dryRun };
+      assert.equal((await afterRelease(sync)).job.state, "running");
+      const { value } = await frames.next();
+      assert.deepEqual(value.request, request);
+      assert.equal((await status()).job.state, "running");
+      assert.match((await send(sync)).error, /running/);
+      assert.match((await send({ ...save, selection: null })).error, /running/);
+      // A mixed frame must not satisfy the job's pending library request.
+      assert.match(
+        (
+          await send(
+            { type: "status" },
+            { seq: value.seq, reply: { error: "mixed" } },
+          )
+        ).error,
+        /Invalid/,
+      );
+      host.stdin.write(
+        encodeFrame({ seq: value.seq, reply: { page: library } }),
+      );
+      await serveBook();
+      const job = await finished();
+      assert.equal(job.state, "done");
+      assert.match(job.message, /1 new highlight/);
+      assert.equal(job.message.includes("Dry run"), dryRun);
+      assert.doesNotMatch(job.message, /Synthetic text/);
+      const index = openIndex(target, dirname(socketPath)).entries;
+      assert.deepEqual([...index.keys()], dryRun ? [] : [asin]);
+      if (!dryRun) assert.equal(index.get(asin)?.day, annotatedDay);
+      if (dryRun) await assert.rejects(stat(env.CPTR_DIR), { code: "ENOENT" });
+    }
+    const [name] = await readdir(target);
+    assert.equal(name, "chosen-" + asin + ".md");
+    const before = await readFile(join(target, name), "utf8");
+    assert.match(before, /Synthetic text/);
+
+    assert.deepEqual(await afterRelease(save), {
+      selection,
+      destination: target,
+    });
+    const cli = spawn(
+      process.execPath,
+      ["--import", "tsx", "cli/main.ts", "kindle", "new"],
+      { env },
+    );
+    const closed = once(cli, "close");
+    let out = "";
+    cli.stdout.on("data", (chunk) => (out += chunk));
+    cli.stderr.on("data", (chunk) => (out += chunk));
+    const first = await Promise.race([frames.next(), closed.then(() => null)]);
+    assert.ok(first, out);
+    const { value } = first;
+    assert.deepEqual(value.request, request);
+    assert.match((await send({ ...save, selection: null })).error, /running/);
+    host.stdin.write(encodeFrame({ seq: value.seq, reply: { page: library } }));
+
+    // Any annotation request from the CLI here would be received instead
+    // of the expected control reply. Only a forced refresh should read it.
+    const full = await afterRelease({
+      type: "sync",
+      selection,
+      dryRun: false,
+      full: true,
+    });
+    assert.equal((await closed)[0], 0, out);
+    assert.match(
+      out,
+      /No new highlights or notes · 1 book checked · 1 from index/,
+    );
+    assert.equal(full.job.state, "running");
+    const { value: refresh } = await frames.next();
+    assert.deepEqual(refresh.request, request);
+    host.stdin.write(
+      encodeFrame({ seq: refresh.seq, reply: { page: library } }),
+    );
+    await serveBook();
+    const job = await finished();
+    assert.equal(job.state, "done");
+    assert.match(job.message, /No new highlights or notes · 1 book checked/);
+    assert.doesNotMatch(job.message, /from index/);
+    assert.deepEqual(await readdir(target), [name]);
+    assert.equal(await readFile(join(target, name), "utf8"), before);
+    assert.deepEqual(await afterRelease({ ...save, selection: null }), {
+      selection: null,
+      destination: target,
+    });
+  },
+);
+
+test(
+  "failed Chrome jobs report their error, clear on save and stop on disconnect",
+  { timeout: 10000 },
+  async (t) => {
+    const { host, send, finished, frames, target, env, exit } =
+      await controls(t);
+    const sync = { type: "sync", selection: null, dryRun: false };
+    assert.equal((await send(sync)).job.state, "running");
+    const { value } = await frames.next();
+    host.stdin.write(
+      encodeFrame({ seq: value.seq, reply: { error: "Network failed." } }),
+    );
+    assert.deepEqual(await finished(), {
+      state: "failed",
+      message: "Network failed.",
+    });
+    assert.deepEqual(await send({ type: "save", selection: null }), {
+      selection: null,
+      destination: target,
+    });
+    assert.equal((await send(sync)).job.state, "running");
+    await frames.next();
+    host.stdin.end();
+    assert.equal((await exit)[0], 0);
+    await assert.rejects(stat(env.CPTR_DIR), { code: "ENOENT" });
   },
 );

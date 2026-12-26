@@ -3,6 +3,7 @@
 import { once } from "node:events";
 import { createConnection, createServer, type Socket } from "node:net";
 import { lstatSync, unlinkSync } from "node:fs";
+import { control } from "./controls.js";
 import {
   decodeFrames,
   encodeFrame,
@@ -90,6 +91,18 @@ async function listen() {
   await once(server, "listening");
   process.stdout.write(encodeFrame({ ready: true }));
   for await (const message of decodeFrames(process.stdin)) {
+    // Only Chrome can issue controls. Reject mixed frames so a control can
+    // never settle a pending page request, even when both IDs coincide.
+    if (message?.controlId !== undefined || message?.command !== undefined) {
+      const { controlId } = message;
+      if (!Number.isSafeInteger(controlId) || controlId <= 0) continue;
+      const result =
+        Object.keys(message).length === 2
+          ? control(message.command, !!active)
+          : { error: "Invalid Kindle control." };
+      process.stdout.write(encodeFrame({ controlId, result }));
+      continue;
+    }
     // Ignore late replies for clients that closed during a read.
     if (!active || pending === undefined || pending !== message?.seq) continue;
     pending = undefined;

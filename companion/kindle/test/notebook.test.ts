@@ -38,15 +38,71 @@ test("the library reports field coverage without returning titles or authors", (
     ],
   );
   assert.equal(page.next, "x%2By%2Fz%3D");
-  assert.doesNotMatch(JSON.stringify(page), /Private/);
+  assert.doesNotMatch(JSON.stringify(page), /Private|annotatedDay|2026-12-19/);
   assert.deepEqual(parseImportPage(doc, library), {
     kind: "library",
     next: page.next,
     books: [
-      { asin: book.asin, title: "Private title", author: "Private author" },
+      {
+        asin: book.asin,
+        title: "Private title",
+        author: "Private author",
+        annotatedDay: "2026-12-19",
+      },
       { asin: "B000000002", title: "Private second title", author: "" },
     ],
   });
+});
+
+function shelfBook(...dates: string[]) {
+  const doc = documentFor(`
+    <div id="${book.asin}" class="kp-notebook-library-each-book">
+      <h2>A title</h2>
+      ${dates.map((date, index) => `<input type="hidden" id="kp-notebook-annotated-date-${index}" value="${date}">`).join("")}
+    </div>
+    <input class="kp-notebook-library-next-page-start">
+  `);
+  const page = parseImportPage(doc, library);
+  assert.equal(page.kind, "library");
+  return page.books[0];
+}
+
+test("import normalizes explicit Kindle calendar days independently of local time", () => {
+  for (const [source, expected] of [
+    ["Friday, December 25, 2026", "2026-12-25"],
+    ["December 25, 2026", "2026-12-25"],
+    ["Fri, Dec 25, 2026", "2026-12-25"],
+    [" Feb. 29, 2024 ", "2024-02-29"],
+    ["Sept. 8, 2026", "2026-09-08"],
+    ["JAN 1, 2026", "2026-01-01"],
+    ["2026-12-31", "2026-12-31"],
+  ])
+    assert.equal(shelfBook(source).annotatedDay, expected, source);
+});
+
+test("missing, ambiguous or invalid annotation dates are omitted without dropping books", () => {
+  const metadata = { asin: book.asin, title: "A title", author: "" };
+  assert.deepEqual(shelfBook(), metadata);
+  assert.deepEqual(shelfBook("2026-01-01", "2026-01-02"), metadata);
+  for (const raw of [
+    "",
+    "Yesterday",
+    "01/02/2026",
+    "2026-1-2",
+    "2026-00-01",
+    "2026-13-01",
+    "0000-01-01",
+    "2026-02-29",
+    "February 29, 2025",
+    "April 31, 2026",
+    "Saturday, December 25, 2026",
+    "Month 25, 2026",
+    "December 2026",
+    "2026-01-02T00:00:00Z",
+    "December 25, 2026 at 3:45 PM",
+    "1766620800",
+  ])
+    assert.deepEqual(shelfBook(raw), metadata, raw);
 });
 
 test("search metadata in a hidden shelf still supports title-based imports", () => {

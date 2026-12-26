@@ -1,18 +1,22 @@
 import {
   notebookURL,
   ProbeError,
+  type ImportBook,
   type PageRequest,
   type ImportPage,
   type Reply,
 } from "./notebook.js";
+import { requestPacer } from "./pace.js";
+import { library } from "./library.js";
+import { isControl, isControlResult, type ControlResult } from "./selection.js";
 
 type ResponseMessage = Reply | { page: ImportPage };
 const host = "com.cptr.kindle";
 const optionsPage = chrome.runtime.getURL("options.html");
 const maxPage = 8 * 1024 * 1024;
 
-// Both callers share the same parser. Serialize creation, use and disposal,
-// including when the diagnostic page and a terminal import overlap.
+// Serialize parser creation, use and disposal across the picker, diagnostics
+// and imports.
 let queue: Promise<void> = Promise.resolve();
 let idle: ReturnType<typeof setTimeout> | undefined;
 
@@ -122,9 +126,78 @@ function schedule(
   return result;
 }
 
+// Concurrent options pages can share a shelf read. Never cache a completed
+// list across account changes or forward private pagination data to the UI.
+let listing: Promise<{ books: ImportBook[] } | { error: string }> | undefined;
+function listBooks() {
+  if (listing) return listing;
+  const pace = requestPacer();
+  listing = library(async (request) => {
+    if (request.kind !== "library")
+      throw new ProbeError("Expected a book list.");
+    await pace();
+    const response = await schedule(request, true);
+    if ("error" in response) throw new ProbeError(response.error);
+    const { page } = response;
+    if (page.kind !== "library") throw new ProbeError("Expected a book list.");
+    return {
+      kind: "library",
+      next: page.next,
+      books: page.books.map(({ asin, title, author }) => {
+        if (typeof title !== "string" || typeof author !== "string")
+          throw new ProbeError("Expected Kindle book metadata.");
+        return { asin, title, author };
+      }),
+    };
+  })
+    .then((books) => ({ books }))
+    .catch((error: unknown) => ({
+      error:
+        error instanceof ProbeError
+          ? error.message
+          : "Could not read the Kindle book list.",
+    }))
+    .finally(() => {
+      listing = undefined;
+    });
+  return listing;
+}
+
+// Native controls are independent of notebook request sequence numbers.
+// The helper acknowledges sync immediately. A timeout must never replay it.
+let lastControlId = 0;
+const controls = new Map<number, (result: ControlResult) => void>();
+async function control(command: unknown): Promise<ControlResult> {
+  if (!isControl(command)) return { error: "Invalid Kindle command." };
+  const ready = connectImporter();
+  const current = connection;
+  if (!(await ready) || !current || current !== connection)
+    return { error: "Local helper unavailable. Reconnect and try again." };
+  return new Promise((resolve) => {
+    const controlId = ++lastControlId;
+    const timer = setTimeout(() => {
+      controls.delete(controlId);
+      resolve({
+        error:
+          "Local helper did not respond. It may be out of date. Run npm run setup in companion/kindle and reload the extension.",
+      });
+    }, 5000);
+    controls.set(controlId, (result) => {
+      clearTimeout(timer);
+      controls.delete(controlId);
+      resolve(result);
+    });
+    current.post({ controlId, command });
+  });
+}
+
 // A native port can exist before the helper starts listening, or even if
 // Chrome fails to launch it. Only the helper's handshake means it is ready.
-type Connection = { port: chrome.runtime.Port; connected: Promise<boolean> };
+type Connection = {
+  port: chrome.runtime.Port;
+  connected: Promise<boolean>;
+  post: (value: unknown) => void;
+};
 let connection: Connection | undefined;
 function connectImporter(): Promise<boolean> {
   if (connection) return connection.connected;
@@ -138,25 +211,43 @@ function connectImporter(): Promise<boolean> {
   const connected = new Promise<boolean>((resolve) => {
     settle = resolve;
   });
-  connection = { port, connected };
+  connection = { port, connected, post };
   const timer = setTimeout(() => {
     if (connection?.port !== port) return;
-    connection = undefined;
-    settle(false);
+    disconnected();
     port.disconnect();
   }, 6000);
   let ready = false;
-  port.onDisconnect.addListener(() => {
-    void chrome.runtime.lastError;
+  function disconnected() {
     clearTimeout(timer);
     settle(false);
     if (connection?.port !== port) return;
     connection = undefined;
+    for (const finish of controls.values())
+      finish({
+        error:
+          "Local helper disconnected. Reconnect to check the current status.",
+      });
     // Recover a dropped connection. Never loop when setup is missing.
     if (ready)
       setTimeout(() => {
         if (!connection) void connectImporter();
       }, 1000);
+  }
+  function post(value: unknown) {
+    if (connection?.port !== port) return;
+    try {
+      port.postMessage(value);
+    } catch {
+      // A disconnect can race any outgoing message. Chrome doesn't emit
+      // onDisconnect on the side that calls disconnect().
+      disconnected();
+      port.disconnect();
+    }
+  }
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError;
+    disconnected();
   });
   port.onMessage.addListener((message) => {
     if (connection?.port !== port) return;
@@ -166,19 +257,19 @@ function connectImporter(): Promise<boolean> {
       settle(true);
       return;
     }
-    if (!ready || !Number.isSafeInteger(message?.seq) || message.seq <= 0)
+    if (!ready) return;
+    if (message?.controlId !== undefined) {
+      const finish = controls.get(message.controlId);
+      finish?.(
+        isControlResult(message.result)
+          ? message.result
+          : { error: "Invalid response from the local helper." },
+      );
       return;
+    }
+    if (!Number.isSafeInteger(message?.seq) || message.seq <= 0) return;
     const { seq, request } = message;
-    void schedule(request, true).then((reply) => {
-      if (connection?.port !== port) return;
-      try {
-        port.postMessage({ seq, reply });
-      } catch {
-        // A native disconnect can race a completed network read.
-        port.disconnect();
-        connection = undefined;
-      }
-    });
+    void schedule(request, true).then((reply) => post({ seq, reply }));
   });
   return connected;
 }
@@ -188,9 +279,8 @@ chrome.action.onClicked.addListener(() => {
   void connectImporter();
   void chrome.runtime.openOptionsPage();
 });
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(() => {
   void connectImporter();
-  if (reason === "install") void chrome.runtime.openOptionsPage();
 });
 chrome.runtime.onStartup.addListener(() => {
   void connectImporter();
@@ -200,6 +290,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== optionsPage) return;
   if (message?.action === "connection") {
     void connectImporter().then((connected) => reply({ connected }));
+  } else if (message?.action === "library") {
+    void listBooks().then(reply);
+  } else if (message?.action === "control") {
+    void control(message.command).then(reply);
   } else if (message?.action === "read") {
     // Browser diagnostics can never switch to the private import payload.
     void schedule(message.request, false).then(reply);

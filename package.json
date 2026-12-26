@@ -100,7 +100,7 @@
     {
       "name": "kindle",
       "title": "Kindle",
-      "description": "Import missing Kindle highlights for one book or the whole library into processed/kindle",
+      "description": "Import missing Kindle highlights for one book or your saved Chrome selection into processed/kindle",
       "keywords": [
         "cptr",
         "highlights",

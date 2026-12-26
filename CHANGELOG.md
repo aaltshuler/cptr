@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- Import Kindle highlights and note revisions from Terminal or Raycast.
-  Choose one book or the whole library and preview changes with `--dry-run`.
-  Each book is saved as Markdown under `processed/kindle/`.
-- The optional [Chrome companion](companion/kindle/README.md) shows
-  connection status and can check notebook access without writing files.
+- Choose Kindle books in the [Chrome companion](companion/kindle/README.md).
+  Search by title, author or ASIN, select all or none, and save the list
+  for Chrome, Terminal and Raycast. **All books** includes future additions.
+- Preview or sync highlights and note revisions into one Markdown file per
+  book under `processed/kindle/`. A local index speeds up repeat checks.
+  Use `--full` to recheck every book in scope or `--dry-run` to preview.
 
 ## [Initial Version] - {PR_MERGE_DATE}
 

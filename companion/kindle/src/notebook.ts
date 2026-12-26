@@ -19,7 +19,12 @@ export type Row = {
   page: boolean;
 };
 
-export type ImportBook = { asin: string; title: string; author: string };
+export type ImportBook = {
+  asin: string;
+  title: string;
+  author: string;
+  annotatedDay?: string;
+};
 export type ImportRow = {
   id: string;
   text: string;
@@ -142,6 +147,54 @@ function dateKind(date: string): Book["date"] {
   return "other";
 }
 
+// Round-trip calendar days in UTC to reject rollover dates such as
+// February 30 without shifting the shelf date into a different time zone.
+export function isAnnotatedDay(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    value.startsWith("0000")
+  )
+    return false;
+  const parsed = new Date(value);
+  return (
+    Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
+
+const months =
+  "january february march april may june july august september october november december".split(
+    " ",
+  );
+const weekdays =
+  "sunday monday tuesday wednesday thursday friday saturday".split(" ");
+
+function matchesName(token: string, name: string): boolean {
+  const short = name.slice(0, 3);
+  const abbreviation = token.replace(/\.$/, "");
+  return (
+    token === name ||
+    abbreviation === short ||
+    (name === "september" && abbreviation === "sept")
+  );
+}
+
+function annotatedDay(raw: string): string | undefined {
+  const english = raw
+    .toLowerCase()
+    .match(/^(?:([a-z]+\.?),\s+)?([a-z]+\.?)\s+(\d{1,2}),\s+(\d{4})$/);
+  if (!english) return isAnnotatedDay(raw) ? raw : undefined;
+  const [, weekday, name, day, year] = english;
+  const month = months.findIndex((full) => matchesName(name, full)) + 1;
+  if (!month) return;
+  const iso = `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
+  if (!isAnnotatedDay(iso)) return;
+  if (weekday && !matchesName(weekday, weekdays[new Date(iso).getUTCDay()]))
+    return;
+  return iso;
+}
+
 // The shelf can finish with a separate page containing only the cursor.
 // A blank response or an unexpected HTML page is not an end marker.
 function finalLibraryMarker(doc: Document): boolean {
@@ -176,13 +229,16 @@ function library(doc: Document, continuation: boolean): ParsedPage {
       const author =
         entry.querySelector("p.kp-notebook-searchable") ??
         entry.querySelector("p");
+      const dates = entry.querySelectorAll(
+        'input[id^="kp-notebook-annotated-date-"]',
+      );
+      const date = dates[0]?.getAttribute("value")?.trim() ?? "";
       return {
         asin: entry.id,
         title: title ? fieldText(title) : "",
         author: author ? fieldText(author).replace(/^By:\s*/i, "") : "",
-        date: dateKind(
-          value(entry, 'input[id^="kp-notebook-annotated-date-"]'),
-        ),
+        date: dateKind(date),
+        annotatedDay: dates.length === 1 ? annotatedDay(date) : undefined,
       };
     },
   );
@@ -373,10 +429,11 @@ export function parseImportPage(
   if (page.kind === "book") return page;
   return {
     ...page,
-    books: page.books.map(({ asin, title, author }) => ({
+    books: page.books.map(({ asin, title, author, annotatedDay }) => ({
       asin,
       title,
       author,
+      ...(annotatedDay ? { annotatedDay } : {}),
     })),
   };
 }

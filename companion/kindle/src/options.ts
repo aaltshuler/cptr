@@ -1,3 +1,4 @@
+import { initPicker } from "./picker.js";
 import { check, blankReport, type Report, type Scope } from "./check.js";
 import { ProbeError, type Reply } from "./notebook.js";
 const el = (id: string) => document.getElementById(id)!;
@@ -149,28 +150,5 @@ button("copy").onclick = () => copy(button("copy"), reportText);
 button("copyCommand").onclick = () =>
   copy(button("copyCommand"), "cptr kindle new");
 
-async function showConnection() {
-  const control = button("reconnect");
-  const status = el("connection");
-  control.disabled = true;
-  let ready = false;
-  try {
-    const response = await chrome.runtime.sendMessage({ action: "connection" });
-    ready = response?.connected === true;
-  } catch {
-    // The extension can be reloaded while its options page is open.
-  }
-  status.toggleAttribute("data-ready", ready);
-  status.textContent = ready
-    ? "Local helper connected"
-    : "Local helper unavailable";
-  el("help").hidden = ready;
-  control.hidden = ready;
-  control.disabled = false;
-}
-button("reconnect").onclick = showConnection;
 el("version").textContent = "v" + chrome.runtime.getManifest().version;
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) void showConnection();
-});
-void showConnection();
+initPicker();
