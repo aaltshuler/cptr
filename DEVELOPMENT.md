@@ -91,6 +91,19 @@ and the text recognition.
   folder as skills for its own AI, which is why the Claude Code skill lives
   in `companion/`.
 
+## Large archives
+
+Search stores the metadata and title for each row and loads the full
+preview for the selected capture. The scan yields every 64 rows. A
+superseded search finishes shared reads already in flight and stops
+scheduling new ones. Recent keeps previews for its bounded list.
+
+Finder PDFs stream into a private staging folder. Hash the bytes as they
+are copied and generate the thumbnail from the staged file so that the
+two always describe the same snapshot. Extraction still reads one
+committed PDF into memory at a time. The Markdown converter makes its
+own copy before PDF.js takes ownership of its input.
+
 ## Browsers
 
 | | which browsers |

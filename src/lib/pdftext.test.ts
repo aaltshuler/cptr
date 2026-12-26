@@ -56,9 +56,11 @@ test("extractPDFText gives nothing for a PDF without text", async () => {
 });
 
 test("extractPDFMarkdown turns the large type into a heading", async () => {
-  const markdown = await extractPDFMarkdown(
-    textPDF("Routing as Learning", BODY),
-  );
+  const data = new Uint8Array(textPDF("Routing as Learning", BODY));
+  const before = data.slice();
+  const markdown = await extractPDFMarkdown(data);
+  assert.deepEqual(data, before);
+  assert.ok((await extractPDFText(data))?.startsWith("Routing as Learning"));
   assert.ok(markdown);
   const lines = markdown.split("\n");
   assert.equal(lines[0], "# Routing as Learning");
