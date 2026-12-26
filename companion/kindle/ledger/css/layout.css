@@ -1,0 +1,41 @@
+/* The stack and cluster accept --lq-gap locally. No dependence on the page shell. */
+.lq .lq-stack { display: flex; flex-direction: column; gap: var(--lq-gap, var(--lq-space-12)); min-width: 0; }
+.lq .lq-cluster { display: flex; align-items: center; flex-wrap: wrap; gap: var(--lq-gap, var(--lq-space-8)); }
+.lq .lq-spread { justify-content: space-between; }
+.lq .lq-grow { flex: 1 1 0%; min-width: 0; }
+.lq .lq-truncate { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.lq .lq-section + .lq-section { margin-block-start: var(--lq-section-gap); }
+.lq .lq-field-row {
+  display: flex; align-items: center; gap: var(--lq-space-12); justify-content: space-between;
+  min-height: var(--lq-row-height); color: var(--lq-muted);
+}
+.lq .lq-field-row > :last-child { color: var(--lq-ink); text-align: end; overflow-wrap: anywhere; }
+
+/* Optional document shell. No fixed positioning or implicit content hiding. */
+.lq .lq-shell { display: grid; grid-template-columns: var(--lq-nav-width) minmax(0,1fr); min-height: 100dvh; }
+.lq .lq-sidebar { background: var(--lq-sidebar); padding: var(--lq-gutter) var(--lq-inset); min-width: 0; }
+.lq .lq-main { min-width: 0; padding: var(--lq-gutter); }
+.lq .lq-mast { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: var(--lq-header-height); }
+.lq .lq-workspace {
+  container: lq-workspace / inline-size;
+  min-width: 0;
+}
+.lq .lq-lanes {
+  display: grid; align-items: start; gap: var(--lq-gutter);
+  grid-template-columns: minmax(0,1fr);
+}
+.lq .lq-lanes > * { min-width: 0; }
+@container lq-workspace (min-width: 44rem) {
+  .lq .lq-lanes:has(> .lq-inspector) { grid-template-columns: minmax(0,1fr) var(--lq-inspector-width); }
+  .lq .lq-lanes > .lq-context { grid-column: 1 / -1; }
+}
+@container lq-workspace (min-width: 62rem) {
+  .lq .lq-lanes:has(> .lq-context) { grid-template-columns: var(--lq-context-width) minmax(0,1fr); }
+  .lq .lq-lanes:has(> .lq-context):has(> .lq-inspector) { grid-template-columns: var(--lq-context-width) minmax(0,1fr) var(--lq-inspector-width); }
+  .lq .lq-lanes > .lq-context { grid-column: auto; }
+}
+@media (max-width: 48rem) {
+  .lq .lq-shell { grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr; }
+  .lq :is(.lq-main,.lq-sidebar) { padding: var(--lq-inset); }
+  .lq .lq-mast { flex-wrap: wrap; }
+}

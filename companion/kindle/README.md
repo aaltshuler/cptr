@@ -16,7 +16,9 @@ start an import.
 fixed list instead, click **Choose books**.
 
 Search by title, author or ASIN and check the editions you want. Use
-**Selected only** to review your choices.
+**Selected only** to review your choices. Click anywhere on a row or
+press Space on its checkbox to toggle it. The first Tab stop, **Skip to
+sync controls**, jumps past the book list.
 
 | Action | Effect |
 | --- | --- |
@@ -216,3 +218,11 @@ The build renders the [hand-coded SVG](icon.svg) into
 [Chrome's PNG icon sizes](https://developer.chrome.com/docs/extensions/develop/ui/configure-icons).
 Only `npm run setup` installs the launchers. See the [spec](SPEC.md)
 for import rules and live checks.
+
+The picker uses a local subset of [Ledger Quiet](ledger/ledger-quiet.css)
+1.0.0 and follows the system's light or dark appearance. The extension
+bundles its styles, SVG masks and Geist fonts, including the
+[font license](ledger/assets/fonts/GEIST-OFL-1.1.txt). The build needs no
+separate design system checkout. When adding an icon or typeface, include
+it in the asset list in [the build script](scripts/build.mjs) and run
+`npm run verify` to check the packaged references.

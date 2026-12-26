@@ -1,0 +1,79 @@
+/* Opt in at the document level or on a subtree. Leave the host's rem alone. */
+.lq, .lq *, .lq::before, .lq::after, .lq *::before, .lq *::after { box-sizing: border-box; }
+:is(html, body).lq, html.lq body { margin: 0; }
+.lq, html.lq body {
+  color: var(--lq-text);
+  background: var(--lq-bg);
+  font: var(--lq-body-weight) var(--lq-body-size) / var(--lq-body-leading) var(--lq-sans);
+  letter-spacing: var(--lq-body-tracking);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  accent-color: var(--lq-accent);
+  -webkit-text-size-adjust: 100%;
+}
+html.lq { font-size: 100%; line-height: normal; }
+.lq :where(h1,h2,h3,h4,h5,h6,p,figure,blockquote,pre,dl,dd,fieldset) { margin: 0; }
+.lq :where(h1,h2,h3,h4,h5,h6,b,strong) { font-weight: 600; color: var(--lq-ink); }
+.lq :where(a) { color: inherit; text-decoration: none; }
+.lq :where(button, input, textarea, select) { font: inherit; letter-spacing: inherit; color: inherit; }
+.lq :where(button) { background: none; border: 0; padding: 0; cursor: pointer; }
+.lq :where(button, a, input, select, summary, label) { touch-action: manipulation; }
+.lq :where(button:disabled, input:disabled, textarea:disabled, select:disabled) { cursor: not-allowed; opacity: .52; }
+.lq :where(input, textarea)::placeholder { color: var(--lq-dim); opacity: 1; }
+.lq :where(code, pre, kbd, samp) { font-family: var(--lq-mono); font-size: .94em; }
+.lq :where([hidden]) { display: none; }
+.lq ::selection { background: var(--lq-accent); color: var(--lq-bg); }
+
+/* Use classes for visual roles, independently of the document outline. */
+.lq .lq-display {
+  font: var(--lq-display-weight) var(--lq-display-size) / var(--lq-display-leading) var(--lq-sans);
+  letter-spacing: var(--lq-display-tracking);
+  color: var(--lq-ink);
+}
+.lq .lq-title {
+  font: var(--lq-title-weight) var(--lq-title-size) / var(--lq-title-leading) var(--lq-sans);
+  letter-spacing: var(--lq-title-tracking);
+  color: var(--lq-ink);
+}
+.lq .lq-heading {
+  font: var(--lq-heading-weight) var(--lq-heading-size) / var(--lq-heading-leading) var(--lq-sans);
+  letter-spacing: var(--lq-heading-tracking);
+  color: var(--lq-ink);
+}
+.lq .lq-group {
+  font: var(--lq-group-weight) var(--lq-group-size) / var(--lq-group-leading) var(--lq-sans);
+  letter-spacing: var(--lq-group-tracking);
+  color: var(--lq-ink);
+}
+.lq .lq-body {
+  font: var(--lq-body-weight) var(--lq-body-size) / var(--lq-body-leading) var(--lq-sans);
+  letter-spacing: var(--lq-body-tracking);
+  color: var(--lq-text);
+}
+.lq .lq-action-text {
+  font: var(--lq-button-weight) var(--lq-button-size) / var(--lq-button-leading) var(--lq-sans);
+  letter-spacing: var(--lq-button-tracking);
+  color: var(--lq-text);
+}
+.lq .lq-subtitle {
+  font: var(--lq-subtitle-weight) var(--lq-subtitle-size) / var(--lq-subtitle-leading) var(--lq-sans);
+  letter-spacing: var(--lq-subtitle-tracking);
+  color: var(--lq-muted);
+}
+.lq .lq-meta {
+  font: var(--lq-meta-weight) var(--lq-meta-size) / var(--lq-meta-leading) var(--lq-mono);
+  letter-spacing: var(--lq-meta-tracking);
+  color: var(--lq-dim);
+}
+.lq .lq-eyebrow {
+  font: var(--lq-eyebrow-weight) var(--lq-eyebrow-size) / var(--lq-eyebrow-leading) var(--lq-mono);
+  letter-spacing: var(--lq-eyebrow-tracking);
+  color: var(--lq-dim);
+  text-transform: uppercase;
+}
+.lq .lq-mono { font-family: var(--lq-mono); font-variant-numeric: tabular-nums; }
+.lq .lq-numeric { text-align: end; font-variant-numeric: tabular-nums; }
+.lq .lq-muted { color: var(--lq-muted); }
+.lq .lq-link { color: var(--lq-accent); text-underline-offset: .2em; }
+.lq .lq-link:hover { text-decoration: underline; }

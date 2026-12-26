@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseHTML } from "linkedom";
 
 const read = (name) => readFileSync(join("dist", name), "utf8");
 const manifest = JSON.parse(read("manifest.json"));
+const fontLicense = "ledger/assets/fonts/GEIST-OFL-1.1.txt";
 
 test("MV3 requests only the notebook host and the two required Chrome APIs", () => {
   assert.equal(manifest.manifest_version, 3);
@@ -41,19 +42,21 @@ test("MV3 requests only the notebook host and the two required Chrome APIs", () 
   const policy = manifest.content_security_policy.extension_pages
     .split(";")
     .map((line) => line.trim());
-  for (const rule of [
-    "default-src 'none'",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    "frame-ancestors 'none'",
-    "script-src 'self'",
-    "style-src 'self'",
-    "img-src 'self'",
-    "connect-src https://read.amazon.com/notebook",
-  ])
-    assert.ok(policy.includes(rule), rule);
-  assert.doesNotMatch(policy.join(";"), /unsafe-|data:|\*/);
+  assert.deepEqual(
+    policy.sort(),
+    [
+      "default-src 'none'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self'",
+      "font-src 'self'",
+      "connect-src https://read.amazon.com/notebook",
+    ].sort(),
+  );
 });
 
 test("Chrome receives transparent PNGs in each declared size, rendered from the SVG", () => {
@@ -75,9 +78,72 @@ test("Chrome receives transparent PNGs in each declared size, rendered from the 
   }
 });
 
+test("the picker ships local Ledger Quiet masks and four Geist faces with their license", () => {
+  const { document } = parseHTML(read(manifest.options_ui.page));
+  assert.ok(
+    document.querySelector(
+      'link[rel="stylesheet"][href="ledger/ledger-quiet.css"]',
+    ),
+  );
+  const masks = read("ledger/css/icons.css").replace(/\s+/g, "");
+  const icons = new Set(
+    [...document.querySelectorAll(".lq-icon")].map((icon) =>
+      icon.getAttribute("data-icon"),
+    ),
+  );
+  assert.deepEqual(
+    readdirSync("dist/ledger/assets/icons").sort(),
+    [...icons].map((name) => `${name}.svg`).sort(),
+  );
+  for (const name of icons) {
+    assert.ok(
+      masks.includes(
+        `.lq-icon[data-icon="${name}"]{--lq-mask:url("../assets/icons/${name}.svg")`,
+      ),
+      name,
+    );
+    const svg = read(`ledger/assets/icons/${name}.svg`);
+    assert.match(svg, /^<svg\b/);
+    assert.doesNotMatch(svg, /<script|href=|url\(|data:/i);
+  }
+  const fonts = readdirSync("dist/ledger/assets/fonts").filter((file) =>
+    file.endsWith(".otf"),
+  );
+  assert.deepEqual(fonts.sort(), [
+    "Geist-Medium.otf",
+    "Geist-Regular.otf",
+    "Geist-SemiBold.otf",
+    "GeistMono-Regular.otf",
+  ]);
+  for (const name of fonts) {
+    const font = readFileSync(join("dist/ledger/assets/fonts", name));
+    assert.equal(font.toString("ascii", 0, 4), "OTTO");
+  }
+  assert.equal(read(fontLicense), readFileSync(fontLicense, "utf8"));
+  assert.match(read(fontLicense), /SIL OPEN FONT LICENSE Version 1\.1/);
+});
+
+// The modular sheets use quoted url() for both imports and assets. Reject
+// unrecognized references so they cannot silently bypass the package check.
+function addStyleDependencies(asset, shipped) {
+  const remaining = read(asset).replace(
+    /(@import\s+)?url\(\s*(["'])([^"']+)\2\s*\)/gi,
+    (_, imported, quote, path) => {
+      assert.match(path, /^(?:\.\.\/)*(?:[\w-]+\/)*[\w.-]+$/);
+      const target = join(dirname(asset), path);
+      assert.ok(!target.startsWith(".."), path);
+      assert.match(target, imported ? /\.css$/ : /\.(?:svg|png|otf)$/);
+      shipped.add(target);
+      return "";
+    },
+  );
+  assert.doesNotMatch(remaining, /@import|\burl\s*\(|data:/i);
+}
+
 test("extension package contains only reachable browser assets, without helper code, fixtures or inline scripts", () => {
   const shipped = new Set([
     "manifest.json",
+    fontLicense,
     manifest.background.service_worker,
     ...Object.values(manifest.icons),
     ...Object.values(manifest.action.default_icon),
@@ -96,11 +162,13 @@ test("extension package contains only reachable browser assets, without helper c
     }
     for (const tag of document.querySelectorAll("[src],link[href]")) {
       const asset = tag.getAttribute("src") ?? tag.getAttribute("href");
-      assert.match(asset, /^(?:icons\/)?[\w.-]+$/);
+      assert.match(asset, /^(?:(?:icons|ledger)\/)?[\w.-]+$/);
       shipped.add(asset);
     }
   }
+  // Set iteration visits newly discovered modules and nested CSS imports.
   for (const asset of shipped) {
+    if (asset.endsWith(".css")) addStyleDependencies(asset, shipped);
     if (!asset.endsWith(".js")) continue;
     const source = read(asset);
     assert.doesNotMatch(

@@ -4,7 +4,7 @@ import { isControlResult, type Control, type Selection } from "./selection.js";
 type Row = {
   asin: string;
   search: string;
-  label: HTMLLabelElement;
+  element: HTMLTableRowElement;
   checkbox: HTMLInputElement;
 };
 
@@ -18,25 +18,33 @@ function normalize(input: string) {
 }
 
 function bookRow({ asin, title, author }: ImportBook): Row {
+  const element = document.createElement("tr");
+  element.className = "book";
+  const heading = document.createElement("th");
+  heading.scope = "row";
   const label = document.createElement("label");
-  label.className = "book";
   const checkbox = document.createElement("input");
+  checkbox.className = "lq-check";
   checkbox.type = "checkbox";
   checkbox.value = asin;
-  const text = document.createElement("span");
-  const name = document.createElement("strong");
+  const name = document.createElement("span");
   name.textContent = title || asin;
-  const by = document.createElement("small");
+  label.append(checkbox, name);
+  heading.append(label);
+  const by = document.createElement("td");
+  by.className = "author";
+  by.id = "author-" + asin;
   by.textContent = author || "Unknown author";
-  text.append(name, by);
-  const edition = document.createElement("span");
-  edition.className = "asin";
+  const edition = document.createElement("td");
+  edition.className = "asin lq-meta lq-numeric";
+  edition.id = "edition-" + asin;
   edition.textContent = asin;
-  label.append(checkbox, text, edition);
+  checkbox.setAttribute("aria-describedby", by.id + " " + edition.id);
+  element.append(heading, by, edition);
   return {
     asin,
     search: normalize([title, author, asin].join(" ")),
-    label,
+    element,
     checkbox,
   };
 }
@@ -92,10 +100,10 @@ export function initPicker() {
       row.checkbox.disabled = locked;
       if (checked) count++;
       missing.delete(row.asin);
-      row.label.hidden =
+      row.element.hidden =
         (selectedOnly && !checked) ||
         !terms.every((term) => row.search.includes(term));
-      if (!row.label.hidden) shown.push(row);
+      if (!row.element.hidden) shown.push(row);
     }
     unavailable = all ? [] : [...missing];
     el("missing").hidden = !unavailable.length;
@@ -143,7 +151,7 @@ export function initPicker() {
       button("preview").disabled =
       button("sync").disabled =
         locked || changed || !count;
-    button("sync").textContent = all ? "Sync all" : "Sync selected";
+    el("syncLabel").textContent = all ? "Sync all" : "Sync selected";
     el("scope").textContent =
       saved === undefined
         ? online
@@ -234,6 +242,7 @@ export function initPicker() {
     status.textContent = "Reading your Kindle library…";
     rows = [];
     el("bookList").replaceChildren();
+    el("shelfScroll").setAttribute("aria-busy", "true");
     render();
     try {
       const response = await chrome.runtime.sendMessage({ action: "library" });
@@ -249,7 +258,7 @@ export function initPicker() {
           render();
         };
       }
-      el("bookList").replaceChildren(...rows.map((row) => row.label));
+      el("bookList").replaceChildren(...rows.map((row) => row.element));
       loaded = true;
     } catch (error) {
       status.textContent =
@@ -258,10 +267,13 @@ export function initPicker() {
       status.toggleAttribute("data-error", true);
     } finally {
       loading = false;
+      el("shelfScroll").setAttribute("aria-busy", "false");
       render();
     }
   }
 
+  // Keep the options page URL unchanged for the worker's sender check.
+  button("skipBooks").onclick = () => el("syncHeading").focus();
   button("refresh").onclick = load;
   button("reconnect").onclick = () => control({ type: "status" });
   button("allBooks").onclick = () => {
@@ -292,7 +304,7 @@ export function initPicker() {
     render();
   };
   filter.oninput = () => {
-    el("bookList").scrollTop = 0;
+    el("shelfScroll").scrollTop = 0;
     render();
   };
   for (const id of ["selectMatches", "clearMatches", "removeMissing"]) {

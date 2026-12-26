@@ -111,7 +111,52 @@ test("filtering and bulk edits preserve hidden choices and save only IDs", async
   assert.ok(button("preview").disabled);
   await click("save");
   assert.deepEqual(sent.at(-1), { type: "save", selection: null });
-  assert.equal(button("sync").textContent, "Sync all");
+  assert.equal(button("sync").textContent?.trim(), "Sync all");
+  assert.ok(button("sync").querySelector('[data-icon="download"]'));
+});
+
+test("keyboard users can skip the entire shelf without losing a draft", async (t) => {
+  const { get, click, choose, sent } = page(t, null);
+  await initPicker();
+  choose(1);
+  const heading = get("syncHeading");
+  assert.equal(heading.getAttribute("tabindex"), "-1");
+  const focus = t.mock.method(heading, "focus", () => {});
+  await click("skipBooks");
+  assert.equal(focus.mock.callCount(), 1);
+  assert.equal(get("scope").textContent, "2 of 3 selected");
+  assert.deepEqual(sent, [{ type: "status" }]);
+});
+
+test("the library keeps accessible title, author and edition columns through a search", async (t) => {
+  const { get, check, filter, choose } = page(t, null);
+  await initPicker();
+  const scroll = get("shelfScroll");
+  assert.equal(scroll.getAttribute("aria-busy"), "false");
+  assert.deepEqual(
+    [...scroll.querySelectorAll("thead th")].map((cell) =>
+      cell.textContent?.trim(),
+    ),
+    ["Title", "Author", "ASIN"],
+  );
+  const rows = get("bookList").querySelectorAll("tr");
+  for (const [i, book] of shelf.entries()) {
+    const title = rows[i].querySelector("th label");
+    assert.ok(title && title.contains(check(i)));
+    assert.equal(title.textContent, book.title);
+    const refs = check(i).getAttribute("aria-describedby")!.split(" ");
+    assert.deepEqual(
+      refs.map((id) => get(id).textContent),
+      [book.author, book.asin],
+    );
+  }
+  scroll.scrollTop = 125;
+  filter(shelf[2].asin);
+  assert.equal(scroll.scrollTop, 0);
+  assert.ok(rows[0].hidden && rows[1].hidden && !rows[2].hidden);
+  choose(2);
+  filter("");
+  assert.ok(check(0).checked && !check(2).checked);
 });
 
 test("Select all takes a fixed snapshot and Select none clears all books even through a filter", async (t) => {
