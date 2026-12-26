@@ -98,6 +98,26 @@
       "mode": "no-view"
     },
     {
+      "name": "kindle",
+      "title": "Kindle",
+      "description": "Import missing Kindle highlights for one book or the whole library into processed/kindle",
+      "keywords": [
+        "cptr",
+        "highlights",
+        "books",
+        "import"
+      ],
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "query",
+          "type": "text",
+          "placeholder": "new or <book> new",
+          "required": true
+        }
+      ]
+    },
+    {
       "name": "search-captures",
       "title": "Search Captures",
       "description": "Full-text search across all captures, with kind:, app: and tag: filters",

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cptr Kindle</title>
+    <link rel="icon" href="icons/32.png" />
+    <link rel="stylesheet" href="options.css" />
+    <script type="module" src="options.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img src="icons/128.png" width="40" height="40" alt="" />cptr Kindle
+      </div>
+      <a
+        href="https://read.amazon.com/notebook"
+        target="_blank"
+        rel="noopener noreferrer"
+        >Open notebook <span aria-hidden="true">↗</span></a
+      >
+    </header>
+    <main>
+      <section class="connection" aria-label="Local connection">
+        <div>
+          <strong id="connection" role="status"
+            >Connecting to the local helper…</strong
+          >
+          <p id="help" hidden>
+            Run <code>npm run setup</code> in <code>companion/kindle</code>,
+            then reconnect. Use one Chrome profile at a time.
+          </p>
+        </div>
+        <button id="reconnect" hidden>Reconnect</button>
+      </section>
+      <h1>Import your highlights</h1>
+      <p>
+        Keep Chrome open and sign in to Kindle Notebook. Run a command in
+        Terminal to save one Markdown file per book in
+        <code>processed/kindle/</code>.
+      </p>
+      <section class="commands" aria-label="Terminal commands">
+        <div>
+          <span>All books</span>
+          <code>cptr kindle new</code>
+          <button id="copyCommand" aria-label="Copy command for all books">
+            Copy
+          </button>
+        </div>
+        <div>
+          <span>One book</span>
+          <code>cptr kindle "Book title" new</code>
+        </div>
+      </section>
+      <p>
+        In Raycast, choose <strong>Cptr → Kindle</strong> and enter
+        <code>new</code> or <code>Book title new</code>. The first run imports
+        all available passages for the selected books. Add
+        <code>--dry-run</code> to preview changes.
+      </p>
+      <section class="diagnostics">
+        <h2>Check notebook access</h2>
+        <p>
+          Test a sample or the full library without writing files. Both checks
+          read the full book list. A full check can take several minutes.
+        </p>
+        <div class="actions">
+          <button id="sample" class="primary">Check 5 books</button>
+          <button id="full">Check all books</button>
+          <button id="stop" hidden>Stop</button>
+          <label
+            >Expected books
+            <input
+              type="number"
+              id="expected"
+              min="0"
+              step="1"
+              placeholder="Optional"
+          /></label>
+        </div>
+        <p id="status" role="status"></p>
+        <div id="results" hidden>
+          <div class="metrics">
+            <div><output id="books"></output>Books found</div>
+            <div><output id="checked"></output>Books checked</div>
+            <div><output id="highlights"></output>Highlights</div>
+            <div><output id="notes"></output>Notes</div>
+          </div>
+          <details>
+            <summary>Diagnostic details</summary>
+            <dl id="detail"></dl>
+          </details>
+          <div class="actions report">
+            <p>Reports contain counts and status only.</p>
+            <button id="copy" disabled>Copy report</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>cptr Kindle <span id="version"></span></span
+      ><span>Checks run only on request</span>
+    </footer>
+  </body>
+</html>

@@ -4,7 +4,7 @@ Deliberate capture for macOS, as a [Raycast](https://raycast.com) extension.
 Selected text, web pages, screenshots, the clipboard and PDFs are saved as
 plain folders under `~/cptr` and found again with full-text search.
 
-No database, no background process, no account. Every capture is a folder of
+The core commands need no database, background process or account. Every capture is a folder of
 files that you can read, sync, back up or hand to another tool.
 
 ## Features
@@ -23,6 +23,10 @@ files that you can read, sync, back up or hand to another tool.
   filters, previews, tags and copy as Markdown.
 - **Reprocessing.** One command brings older captures up to what a new
   capture gets.
+- **[Kindle highlights](companion/kindle/README.md)** (optional). Run
+  `cptr kindle new` or `cptr kindle Deep Work new` in Terminal, or use
+  **Kindle** in Raycast. Missing highlights go straight into
+  `~/cptr/processed/kindle/` as one Markdown file per book.
 - **Local.** Text recognition and PDF extraction run on your Mac, and there
   are no analytics.
 
@@ -56,6 +60,10 @@ To update later: `git pull && npm install && npm run build` in the clone.
   and every web page is re-fetched logged out.
 - **Optional: Chrome, Chromium, Brave or Edge.** One of them renders the
   pages that are re-fetched.
+- **Optional [Kindle companion](companion/kindle/README.md#set-up-on-macos).**
+  It adds the Terminal command and connects Raycast to Kindle Notebook
+  through Google Chrome. Preview one book with
+  `cptr kindle "Deep Work" new --dry-run`.
 
 ## Commands
 
@@ -67,6 +75,7 @@ To update later: `git pull && npm install && npm run build` in the clone.
 | Capture Full Screen | `cf` | Saves the main display. |
 | Capture Clipboard | `cc` | Saves the clipboard text, or a copied image file. |
 | Capture PDF | `cp` | Archives the PDFs selected in Finder, or the PDF open in the frontmost browser tab. |
+| [Kindle](companion/kindle/README.md) | | Enter `new` or `<book title> new` to import highlights. Requires the Kindle companion. |
 | Search Captures | `sc` | Full-text search across every capture. |
 | Recent Captures | `rc` | The newest 100 captures, with previews. |
 | Reprocess Captures | | Fills in text and Markdown that existing captures lack. |
@@ -164,7 +173,7 @@ A selection captured at 14:32:01:
 
 ## What leaves your Mac
 
-Captures stay in the Captures Folder. The network is used in three places:
+Captures stay in the Captures Folder. Network access depends on the command.
 
 - **Re-fetch.** A page that is not open in a readable tab is requested from
   its site, logged out, with a throwaway browser profile. This spends a
@@ -172,6 +181,9 @@ Captures stay in the Captures Folder. The network is used in three places:
 - **PDF in a browser tab.** Capture PDF downloads the tab's URL, logged out.
 - **Favicons.** Search and Recent look up a web page's favicon by hostname,
   through Raycast.
+- **Kindle.** The optional Chrome extension reads the signed-in Amazon
+  notebook and passes highlights to a local helper. It checks for new
+  passages only on request.
 
 ## Limits
 
