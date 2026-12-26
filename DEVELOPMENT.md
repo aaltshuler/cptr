@@ -53,7 +53,7 @@ src/lib/
   tag-form.tsx            the tag editor
 ```
 
-Tests cover the modules that don't import `@raycast/api`. A decision an
+The command tests simulate Raycast, browser tabs and the HUD. A decision an
 engine makes belongs in one of those (`plan.ts`, `tabs.ts`, `preview.ts`,
 `reprocess.ts`) so that it stays testable; `engines.ts` only gathers the
 inputs and performs the result. Three tests drive real tools and skip
@@ -85,7 +85,8 @@ and the text recognition.
   waits for exit.
 - **A no-view command is unloaded the moment it settles.** Cleanup on a
   timer may never run, so it is awaited. Work that must outlive the HUD is
-  returned as a `followUp` promise, which the runner awaits.
+  returned as a `followUp` function. The runner starts and awaits it
+  after the HUD, including when the HUD itself fails.
 - **`skills/` is reserved.** Raycast's build treats a top-level `skills/`
   folder as skills for its own AI, which is why the Claude Code skill lives
   in `companion/`.

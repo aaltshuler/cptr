@@ -19,16 +19,32 @@ import {
 import { store } from "./lib/support";
 
 export default function Command(props: LaunchProps) {
-  const [query, setQuery] = useState(props.fallbackText ?? "");
+  const root = store().root;
+  // A folder switch must drop even the last debounced results, selection
+  // and actions before the new archive finishes loading.
+  return (
+    <ArchiveSearch
+      key={root}
+      root={root}
+      initialQuery={props.fallbackText ?? ""}
+    />
+  );
+}
+
+function ArchiveSearch({
+  root,
+  initialQuery,
+}: {
+  root: string;
+  initialQuery: string;
+}) {
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<BundleEntry[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedID, setSelectedID] = useState<string | null>(null);
   const { data, isLoading, revalidate } = useCachedPromise(
-    async () => scanBundles(store().root),
-    [],
-    {
-      keepPreviousData: true,
-    },
+    async (archive: string) => scanBundles(archive),
+    [root],
   );
   const trimmed = query.trim();
   const knownTags = useMemo(() => tagsInUse(data ?? []), [data]);
@@ -74,7 +90,7 @@ export default function Command(props: LaunchProps) {
     [results, trimmed],
   );
   const { data: ranked, visitItem } = useFrecencySorting(matches, {
-    namespace: "search",
+    namespace: `search:${root}`,
     key: (entry) => entry.meta.id,
   });
   const shown = trimmed ? ranked : results;

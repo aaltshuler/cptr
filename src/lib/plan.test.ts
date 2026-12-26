@@ -87,10 +87,15 @@ test("clipboard: text wins over HTML, a lone URL is stamped, blank is empty", ()
     planClipboard({ text: " hello ", html: "<b>other</b>" }, exists),
     { type: "text", raw: " hello " },
   );
-  assert.deepEqual(planClipboard({ html: "<p>a<br>b</p>" }, exists), {
-    type: "text",
-    raw: "a\nb",
-  });
+  for (const text of [undefined, "", " \t\n"]) {
+    assert.deepEqual(planClipboard({ text, html: "<p>a<br>b</p>" }, exists), {
+      type: "text",
+      raw: "a\nb",
+    });
+    assert.deepEqual(planClipboard({ text, html: "<br>" }, exists), {
+      type: "empty",
+    });
+  }
   assert.deepEqual(planClipboard({ text: "https://x.com/a\n" }, exists), {
     type: "text",
     raw: "https://x.com/a\n",

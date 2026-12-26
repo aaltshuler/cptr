@@ -32,21 +32,30 @@ export function planReprocess(
   const has = (name: string) => bundle.files.includes(name);
   const all = options.scope === "all";
   const pending = text.status === "pending";
+  // A successful extraction can outlive its file, e.g. after a partial
+  // sync. A completed attempt that found no text is still up to date.
+  const missingText = text.status === "done" && !has("content.txt");
 
   if (kind === "pdf" && has("content.pdf")) {
     if (all || pending || text.method !== "pdfjs")
       return ["pdf-text", "pdf-markdown"];
-    return text.status === "done" && !has("content.md") ? ["pdf-markdown"] : [];
+    const steps: ReprocessStep[] = [];
+    if (missingText) steps.push("pdf-text");
+    if (text.status === "done" && !has("content.md"))
+      steps.push("pdf-markdown");
+    return steps;
   }
   // A re-fetched page: its text comes from page.pdf. (A live-tab page has
   // content.md instead, and its source is gone.)
   if (kind === "webpage" && has("page.pdf") && !has("content.md")) {
-    return all || pending || text.method !== "pdfjs" ? ["page-text"] : [];
+    return all || pending || missingText || text.method !== "pdfjs"
+      ? ["page-text"]
+      : [];
   }
   if (options.ocr && imageName(bundle)) {
     const untried = text.status === "none" && text.method !== "ocr";
     const redo = all && (text.status !== "done" || text.method === "ocr");
-    if (pending || untried || redo) return ["ocr"];
+    if (pending || untried || missingText || redo) return ["ocr"];
   }
   return pending ? ["settle"] : [];
 }
@@ -125,7 +134,12 @@ export async function reprocessBundles(
     } catch (err) {
       console.error(`reprocess failed for ${id}:`, err);
       report.failed++;
-      settle(store, id, bundle);
+      try {
+        settle(store, id, bundle);
+      } catch (settleError) {
+        // The bundle may have been removed or damaged during the pass.
+        console.error(`could not settle ${id}:`, settleError);
+      }
     }
     if (steps.includes("ocr")) report.images++;
     else if (steps.includes("page-text")) report.pages++;
@@ -182,7 +196,9 @@ function settle(store: CaptureStore, id: string, bundle: BundleFiles): void {
   const txt = path.join(bundle.dir, "content.txt");
   store.enrichText(
     id,
-    fs.existsSync(txt) ? fs.readFileSync(txt, "utf8") : null,
+    fs.lstatSync(txt, { throwIfNoEntry: false })?.isFile()
+      ? fs.readFileSync(txt, "utf8")
+      : null,
     meta.text.method,
   );
 }

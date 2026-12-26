@@ -69,7 +69,9 @@ export function EditTagsForm({
         id="more"
         title={options.length > 0 ? "New Tags" : "Tags"}
         placeholder="agents, memory, to read"
-        info="Separate tags with commas. Search finds them with tag:name."
+        info={
+          'Separate tags with commas. Search with tag:name or tag:"to read".'
+        }
       />
     </Form>
   );

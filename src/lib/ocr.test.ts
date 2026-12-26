@@ -42,7 +42,7 @@ test("the image formats a capture can hold are the ones text is read from", () =
 // Drives macOS's Vision framework through osascript, so it stays out of CI,
 // like the other tests that run real system tools.
 test(
-  "text in an image is recognized; an image without text gives nothing",
+  "Vision distinguishes recognized text, a blank image and an unreadable image",
   { skip: !!process.env.CI, timeout: 90_000 },
   async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cptr-ocr-test-"));
@@ -63,10 +63,12 @@ test(
       );
       assert.equal(text, "Deliberate capture\nSecond line 2026");
       assert.equal(await recognizeText(image("blank", [])), undefined);
-      assert.equal(
-        await recognizeText(path.join(dir, "missing.jpg")),
-        undefined,
-      );
+      const corrupt = path.join(dir, "corrupt.jpg");
+      fs.writeFileSync(corrupt, "not an image");
+      for (const pathToImage of [corrupt, path.join(dir, "missing.jpg")])
+        await assert.rejects(recognizeText(pathToImage), {
+          message: "Vision could not read this image.",
+        });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

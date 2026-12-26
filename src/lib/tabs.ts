@@ -8,24 +8,15 @@ export interface TabLike {
   active: boolean;
 }
 
-/** Fragment variants are the same document. */
-export function sameDocumentURL(a: string, b: string): boolean {
-  return a.split("#")[0] === b.split("#")[0];
-}
-
-/** The tab showing `url`: exact match before same-document, and a window's
- * active tab before a background one. */
+/** The fragment can identify a different document in a web app. Prefer a
+ * window's active tab when several tabs have the exact same URL. */
 export function tabForURL<T extends TabLike>(
   tabs: T[],
   url: string,
 ): T | undefined {
-  const ranked = [
-    ...tabs.filter((t) => t.active),
-    ...tabs.filter((t) => !t.active),
-  ];
   return (
-    ranked.find((t) => t.url === url) ??
-    ranked.find((t) => sameDocumentURL(t.url, url))
+    tabs.find((t) => t.active && t.url === url) ??
+    tabs.find((t) => t.url === url)
   );
 }
 

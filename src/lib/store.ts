@@ -6,10 +6,12 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  BUNDLE_ID_RE,
   CaptureKind,
   CaptureMeta,
   GeometryInfo,
   isoWithOffset,
+  parseMeta,
   SourceInfo,
   TextInfo,
 } from "./meta";
@@ -35,8 +37,43 @@ export interface Committed {
   meta: CaptureMeta;
 }
 
-const BUNDLE_ID_RE =
-  /^\d{4}-\d{2}-\d{2}\/\d{6}-[0-9a-f]{4}(?:-(?:[2-9]|[1-9]\d+))?$/;
+const STAGING_MARKER = ".cptr-staging";
+const STAGING_NAME = /^\.tmp-\d{6}-[a-f0-9]{4}-\d+-[a-zA-Z0-9]{6}$/;
+const STALE_STAGING_MS = 24 * 60 * 60 * 1000;
+
+/** A crash can leave unpublished files. Never infer ownership of a
+ * directory from a temporary-looking name alone. Older, unmarked staging
+ * directories are intentionally left alone. */
+export function sweepStaleStaging(dayDir: string, name: string): void {
+  if (!STAGING_NAME.test(name)) return;
+  const dir = path.join(dayDir, name);
+  try {
+    if (!fs.lstatSync(dayDir).isDirectory()) return;
+    const info = fs.lstatSync(dir);
+    if (!info.isDirectory() || Date.now() - info.mtimeMs <= STALE_STAGING_MS)
+      return;
+    const marker = path.join(dir, STAGING_MARKER);
+    const tag = fs.lstatSync(marker);
+    if (
+      !tag.isFile() ||
+      tag.size !== name.length ||
+      fs.readFileSync(marker, "utf8") !== name
+    )
+      return;
+    // The writer stages only ordinary files. Never recurse through a
+    // directory tree a user has repurposed.
+    const files = fs.readdirSync(dir, { withFileTypes: true });
+    if (!files.every((file) => file.isFile())) return;
+    for (const file of files) {
+      if (file.name !== STAGING_MARKER)
+        fs.unlinkSync(path.join(dir, file.name));
+    }
+    fs.unlinkSync(marker);
+    fs.rmdirSync(dir);
+  } catch {
+    // Missing marker, race with a writer, or unreadable staging folder.
+  }
+}
 
 export class CaptureStore {
   constructor(public readonly root: string) {}
@@ -84,8 +121,11 @@ export class CaptureStore {
       path.join(dayDir, `.tmp-${base}-${process.pid}-`),
     );
     try {
+      const marker = path.join(tmpDir, STAGING_MARKER);
+      fs.writeFileSync(marker, path.basename(tmpDir), { flag: "wx" });
       for (const f of files)
         fs.writeFileSync(path.join(tmpDir, f.name), f.data);
+      fs.unlinkSync(marker);
       for (let attempt = 1; attempt <= 1000; attempt++) {
         const name = attempt === 1 ? base : `${base}-${attempt}`;
         const finalDir = path.join(dayDir, name);
@@ -160,7 +200,8 @@ export class CaptureStore {
   meta(id: string): CaptureMeta {
     const p = path.join(this.bundleDir(id), "meta.json");
     if (!fs.existsSync(p)) throw new Error(`bundle not found: ${id}`);
-    return JSON.parse(fs.readFileSync(p, "utf8")) as CaptureMeta;
+    if (!fs.lstatSync(p).isFile()) throw new Error(`invalid sidecar: ${id}`);
+    return parseMeta(fs.readFileSync(p, "utf8"), id);
   }
 
   bundleDir(id: string): string {
@@ -203,6 +244,7 @@ function isValidBundleFileName(name: string): boolean {
     name !== "." &&
     name !== ".." &&
     name !== "meta.json" &&
+    name !== STAGING_MARKER &&
     !name.includes("/") &&
     !name.includes("\0")
   );

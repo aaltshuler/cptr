@@ -3,6 +3,7 @@
 
 import {
   Clipboard,
+  confirmAlert,
   getSelectedFinderItems,
   getSelectedText,
 } from "@raycast/api";
@@ -27,11 +28,11 @@ import {
   activeTab,
   canReadTabs,
   readActiveTab,
+  resolveTab,
   TabContent,
-  tabContentForURL,
 } from "./browser";
 import { recognizeText } from "./ocr";
-import { fetchPDFIfPDF } from "./pdf";
+import { fetchPDFIfPDF, pdfLikeURL } from "./pdf";
 import { extractPDFMarkdown, extractPDFText } from "./pdftext";
 import {
   normalizeWebURL,
@@ -41,7 +42,6 @@ import {
   planSelectionContext,
 } from "./plan";
 import { Committed } from "./store";
-import { sameDocumentURL } from "./tabs";
 import { makeThumb } from "./thumb";
 import { CaptureResult } from "./types";
 import { renderPagePixels } from "./web";
@@ -72,7 +72,7 @@ export async function captureSelection(group?: string): Promise<CaptureResult> {
     explicitGroup: group,
     tabURL,
     canReadTabs: canReadTabs(),
-    recentlyArchived: !!tabURL && isFreshURL(tabURL),
+    recentlyArchived: !!tabURL && isFreshURL(s.root, tabURL),
     newGroupID,
   });
   s.commit({
@@ -88,7 +88,7 @@ export async function captureSelection(group?: string): Promise<CaptureResult> {
   if (!tabURL || !context.archivePage) return ack;
   return {
     ack,
-    followUp: archiveSelectionContext(tabURL, context.group),
+    followUp: () => archiveSelectionContext(s, tabURL, context.group),
     followUpFailureTitle: "Selection saved, but page context failed",
   };
 }
@@ -97,11 +97,12 @@ export async function captureSelection(group?: string): Promise<CaptureResult> {
  * re-fetch would be logged out and can replay one-time links, so a page the
  * Browser Extension can't read is skipped rather than re-requested. */
 async function archiveSelectionContext(
+  s: ReturnType<typeof store>,
   url: string,
   group: string | undefined,
 ): Promise<void> {
-  const live = await tabContentForURL(url);
-  if (live) await archivePage(url, group, live);
+  const live = await readActiveTab(await resolveTab(url));
+  if (live) await archivePage(s, url, group, live);
 }
 
 export async function captureClipboard(): Promise<CaptureResult> {
@@ -237,7 +238,7 @@ function withRecognizedText(
 ): CaptureResult {
   return {
     ack,
-    followUp: recognizeBundleText(s, bundle, imageName),
+    followUp: () => recognizeBundleText(s, bundle, imageName),
     followUpFailureTitle: "Image saved, but text recognition failed",
   };
 }
@@ -306,7 +307,7 @@ export async function capturePDFs(): Promise<CaptureResult> {
   }
   return {
     ack: pdfAck(committed.length, failed),
-    followUp: enrichCommittedPDFs(s, committed),
+    followUp: () => enrichCommittedPDFs(s, committed),
     followUpFailureTitle: "PDFs saved, but text enrichment failed",
   };
 }
@@ -351,7 +352,7 @@ async function ingestPDFData(
   });
   return {
     ack: `✓ Captured PDF — ${origin.name}`,
-    followUp: enrichPDF(s, committed.id, data),
+    followUp: () => enrichPDF(s, committed.id, data),
     followUpFailureTitle: "PDF saved, but text enrichment failed",
   };
 }
@@ -382,8 +383,10 @@ async function enrichPDF(
     text = await extractPDFText(data);
     s.enrichText(id, text ?? null, "pdfjs");
   } catch (err) {
-    console.error(`PDF text extraction failed for ${id}:`, err);
+    // Keep failures eligible for Missing Only. The batch runner continues
+    // with the remaining files before reporting the first error.
     s.enrichText(id, null);
+    throw err;
   }
   if (!text) return;
   // Structure is a bonus on top of settled text: a PDF that defeats it keeps
@@ -397,32 +400,36 @@ async function enrichPDF(
 }
 
 export async function captureWeb(urlOverride?: string): Promise<CaptureResult> {
-  let url: string | undefined;
-  let live: TabContent | undefined;
-  if (urlOverride?.trim()) {
-    url = normalizeWebURL(urlOverride);
-    // If that URL happens to be open in a tab, prefer the live content.
-    live = await tabContentForURL(url);
-  } else {
-    const tab = await activeTab();
-    url = tab?.url;
-    // PDF-viewer tabs have no readable DOM — the URL is still known.
-    live = tab && (await readActiveTab(tab));
-  }
-  if (!url) {
+  const tab = urlOverride?.trim()
+    ? await resolveTab(normalizeWebURL(urlOverride))
+    : await activeTab();
+  if (!tab?.url) {
     throw new Error(
       "No URL — focus a browser tab (or install the Raycast Browser Extension), or pass a URL",
     );
   }
+  const { url } = tab;
+  const live = await readActiveTab(tab);
   // Without live content the URL may serve a PDF: the viewer has no DOM to
   // archive and headless Chrome can't screenshot it, so ingest it as a PDF.
   // A readable live tab is a page — nothing re-requests its URL.
   if (!live) {
+    // A failed live read can otherwise silently archive a login page.
+    // Ask before sending even a HEAD request to a potentially one-time URL.
+    if ((tab.tabId !== undefined || tab.lookupFailed) && !pdfLikeURL(url)) {
+      const retry = await confirmAlert({
+        title: "Load this page while logged out?",
+        message:
+          "The browser extension couldn't read the tab. Requesting the URL again may use up a one-time link or show a sign-in page.",
+        primaryAction: { title: "Load Logged Out" },
+      });
+      if (!retry) return "";
+    }
     const fetched = await fetchPDFIfPDF(url);
     if (fetched)
       return ingestPDFData(fetched.data, { url, name: fetched.name });
   }
-  return archivePage(url, undefined, live);
+  return archivePage(store(), url, undefined, live);
 }
 
 /** Archive a page from one source, never mixed. Live tab: the text the user
@@ -430,6 +437,7 @@ export async function captureWeb(urlOverride?: string): Promise<CaptureResult> {
  * tab (explicit Capture Web Page only): a logged-out headless re-fetch —
  * viewport PNG, full page.pdf, and text extracted from that PDF. */
 async function archivePage(
+  s: ReturnType<typeof store>,
   url: string,
   group: string | undefined,
   live: TabContent | undefined,
@@ -438,6 +446,7 @@ async function archivePage(
   let png: Buffer | undefined;
   let renderedPDF: Buffer | undefined;
   let renderedText: string | undefined;
+  let extractionFailed = false;
   if (live) {
     png = await liveWindowShot(live.url);
   } else {
@@ -446,9 +455,13 @@ async function archivePage(
     });
     png = rendered.png;
     renderedPDF = rendered.pdf;
-    renderedText = renderedPDF
-      ? await extractPDFText(renderedPDF).catch(() => undefined)
-      : undefined;
+    if (renderedPDF) {
+      try {
+        renderedText = await extractPDFText(renderedPDF);
+      } catch {
+        extractionFailed = true;
+      }
+    }
   }
   const plan = planPageFiles({
     live,
@@ -464,7 +477,6 @@ async function archivePage(
   }
   const [primary, ...extras] = files;
 
-  const s = store();
   const committed = s.commit({
     kind: "webpage",
     primary,
@@ -479,9 +491,18 @@ async function archivePage(
       : { status: "pending" },
     ...(group ? { group } : {}),
   });
-  recordURL(url);
+  recordURL(s.root, url);
   if (!plan.textIsPrimary) {
-    s.enrichText(committed.id, plan.text ?? null, plan.method);
+    s.enrichText(
+      committed.id,
+      plan.text ?? null,
+      extractionFailed ? undefined : plan.method,
+    );
+  }
+  if (extractionFailed) {
+    return files.some((file) => file.name === "page.pdf")
+      ? "Page saved, but text extraction failed. Run Reprocess Captures to retry."
+      : "Screenshot saved, but text extraction failed. Try capturing the page again.";
   }
   const via = live ? "live tab" : "re-fetch";
   return `✓ Page archived (${via}) — ${plan.text?.length ?? 0} chars${live?.title ? ` · ${live.title}` : ""}`;
@@ -494,7 +515,7 @@ async function liveWindowShot(url: string): Promise<Buffer | undefined> {
   const app = await userFrontmostApp();
   if (!isBrowser(app.bundleId)) return undefined;
   const shown = await browserTabURL(app.bundleId);
-  if (!shown || !sameDocumentURL(shown, url)) return undefined;
+  if (shown !== url) return undefined;
   const windowID = await frontWindowID(app.bundleId);
   if (windowID === undefined) return undefined;
   // -l: that window only (occluding windows, Raycast's included, don't show);
@@ -502,6 +523,12 @@ async function liveWindowShot(url: string): Promise<Buffer | undefined> {
   const tmp = await runScreencapture(["-x", "-o", "-l", String(windowID)]);
   if (!tmp || tmp === "cancelled") return undefined;
   try {
+    // The user can switch windows or navigate during screencapture.
+    if (
+      (await browserTabURL(app.bundleId)) !== url ||
+      (await frontWindowID(app.bundleId)) !== windowID
+    )
+      return undefined;
     return fs.readFileSync(tmp);
   } finally {
     fs.rmSync(tmp, { force: true });

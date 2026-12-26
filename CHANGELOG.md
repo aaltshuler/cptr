@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Search supports quoted filters such as `tag:"to read"` and keeps results
+  separate when you change the Captures Folder. Invalid capture metadata
+  is skipped, and cleanup only removes verified staging folders.
+- Browser captures distinguish routes that differ after `#` and stop if the
+  page changes during a read. If a live page fails to load, cptr asks
+  before requesting it logged out.
+- Reprocess Captures can repair missing text and retry failed extraction.
+  Clipboard capture handles HTML when plain text is blank. Plain-text
+  previews display Markdown syntax literally.
+
 - Import Kindle highlights and note revisions from Terminal or Raycast.
   Choose one book or the whole library and preview changes with `--dry-run`.
   Each book is saved as Markdown under `processed/kindle/`.

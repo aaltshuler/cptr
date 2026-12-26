@@ -88,7 +88,15 @@ test("same-second same-content commits get unique suffixed ids", () => {
 test("invalid filenames and traversal ids are rejected", () => {
   const root = tempRoot();
   const store = new CaptureStore(root);
-  for (const name of ["../escape", "nested/file", "meta.json", ".", "..", ""]) {
+  for (const name of [
+    "../escape",
+    "nested/file",
+    "meta.json",
+    ".cptr-staging",
+    ".",
+    "..",
+    "",
+  ]) {
     assert.throws(() =>
       store.commit({
         kind: "clipboard",
@@ -118,6 +126,10 @@ test("no tmp staging dirs remain after commit", () => {
   });
   const entries = fs.readdirSync(path.dirname(committed.dir));
   assert.ok(entries.every((e) => !e.startsWith(".tmp-")));
+  assert.deepEqual(fs.readdirSync(committed.dir).sort(), [
+    "content.txt",
+    "meta.json",
+  ]);
   fs.rmSync(root, { recursive: true, force: true });
 });
 

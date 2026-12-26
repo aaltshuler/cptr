@@ -82,6 +82,18 @@ test("a search hit sits between the image and the preview", () => {
   );
 });
 
+test("plain-text selections and clipboard previews cannot embed remote images", () => {
+  const contentPreview =
+    "# Heading\n![chart](https://example.invalid/image.png)\n<img src='remote'>";
+  for (const kind of ["selection", "clipboard"] as const) {
+    const markdown = detailMarkdown(entry(kind, { contentPreview }));
+    assert.equal(
+      markdown,
+      "\\# Heading\n\\!\\[chart\\]\\(https://example\\.invalid/image\\.png\\)\n\\<img src='remote'\\>",
+    );
+  }
+});
+
 test("snippet text can't be read as markup", () => {
   assert.equal(
     snippetMarkdown({

@@ -3,7 +3,8 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CaptureKind, CaptureMeta } from "./meta";
+import { BUNDLE_ID_RE, CaptureKind, CaptureMeta, parseMeta } from "./meta";
+import { sweepStaleStaging } from "./store";
 
 export interface BundleEntry {
   meta: CaptureMeta;
@@ -50,31 +51,42 @@ export function* walkBundles(root: string): Generator<BundleFiles> {
   if (!fs.existsSync(root)) return;
 
   const days = fs
-    .readdirSync(root)
-    .filter((d) => DAY_RE.test(d))
+    .readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && DAY_RE.test(d.name))
+    .map((d) => d.name)
     .sort()
     .reverse();
 
   for (const day of days) {
     const dayDir = path.join(root, day);
-    let allNames: string[];
+    const names: string[] = [];
     try {
-      allNames = fs.readdirSync(dayDir);
+      for (const entry of fs.readdirSync(dayDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith(".")) sweepStaleStaging(dayDir, entry.name);
+        else names.push(entry.name);
+      }
     } catch {
       continue;
     }
-    sweepStaleStaging(dayDir, allNames);
-    const names = allNames
-      .filter((n) => !n.startsWith("."))
-      .sort()
-      .reverse();
-    for (const name of names) {
+    for (const name of names.sort().reverse()) {
+      const id = `${day}/${name}`;
+      if (!BUNDLE_ID_RE.test(id)) continue;
       const dir = path.join(dayDir, name);
       try {
-        const meta = JSON.parse(
+        // Never follow a symlink into another archive, including via a
+        // sidecar or a content file used for previews and reprocessing.
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        if (entries.some((entry) => entry.isSymbolicLink())) continue;
+        const files = entries
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name);
+        if (!files.includes("meta.json")) continue;
+        const meta = parseMeta(
           fs.readFileSync(path.join(dir, "meta.json"), "utf8"),
-        ) as CaptureMeta;
-        yield { meta, dir, files: fs.readdirSync(dir) };
+          id,
+        );
+        yield { meta, dir, files };
       } catch {
         continue; // half-bundle or foreign dir — skip, never crash the view
       }
@@ -157,18 +169,24 @@ export interface ParsedQuery {
   tags: string[];
 }
 
+const QUERY_TOKEN = /(?:kind|app|tag):"[^"]+"(?=\s|$)|\S+/g;
 const FILTER_RE = /^(kind|app|tag):(.+)$/;
 
 /** A query split into words and `kind:` / `app:` / `tag:` filters. A filter
- * word with nothing after the colon is an ordinary word. */
+ * value can be quoted, as in tag:"to read". A filter word with nothing
+ * after the colon is an ordinary word. */
 export function parseQuery(query: string): ParsedQuery {
   const parsed: ParsedQuery = { terms: [], kinds: [], apps: [], tags: [] };
-  for (const token of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+  for (const token of query.toLowerCase().match(QUERY_TOKEN) ?? []) {
     const filter = FILTER_RE.exec(token);
-    if (!filter) parsed.terms.push(token);
-    else if (filter[1] === "kind") parsed.kinds.push(filter[2]);
-    else if (filter[1] === "app") parsed.apps.push(filter[2]);
-    else parsed.tags.push(filter[2]);
+    if (!filter) {
+      parsed.terms.push(token);
+      continue;
+    }
+    const value = filter[2].replace(/^"(.+)"$/, "$1");
+    if (filter[1] === "kind") parsed.kinds.push(value);
+    else if (filter[1] === "app") parsed.apps.push(value);
+    else parsed.tags.push(value);
   }
   return parsed;
 }
@@ -438,24 +456,6 @@ function wholeLines(text: string, capBytes: number): string {
   if (Buffer.byteLength(text) < capBytes - 4) return text;
   const lastBreak = text.lastIndexOf("\n");
   return lastBreak > 0 ? text.slice(0, lastBreak) : text;
-}
-
-/** Staging dirs from crashed commits are invisible but immortal — sweep any
- * .tmp-* older than a day while we're already listing the folder. */
-export const STALE_STAGING_MS = 24 * 60 * 60 * 1000;
-
-function sweepStaleStaging(dayDir: string, names: string[]): void {
-  for (const name of names) {
-    if (!name.startsWith(".tmp-")) continue;
-    const staging = path.join(dayDir, name);
-    try {
-      if (Date.now() - fs.statSync(staging).mtimeMs > STALE_STAGING_MS) {
-        fs.rmSync(staging, { recursive: true, force: true });
-      }
-    } catch {
-      // racing an in-flight commit or already gone — leave it alone
-    }
-  }
 }
 
 function primaryFileName(
