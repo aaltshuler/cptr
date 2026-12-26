@@ -1,0 +1,181 @@
+/* Generated from tokens/ledger-quiet.json by tools/build.py. */
+.lq {
+  --lq-sans: "LQ Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --lq-mono: "LQ Geist Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --lq-display-size: 2rem;
+  --lq-display-leading: 2.4375rem;
+  --lq-display-weight: 600;
+  --lq-display-tracking: -0.06875rem;
+  --lq-title-size: 1.3125rem;
+  --lq-title-leading: 1.625rem;
+  --lq-title-weight: 600;
+  --lq-title-tracking: -0.034375rem;
+  --lq-heading-size: 1.0625rem;
+  --lq-heading-leading: 1.4375rem;
+  --lq-heading-weight: 500;
+  --lq-heading-tracking: -0.021875rem;
+  --lq-group-size: 0.84375rem;
+  --lq-group-leading: 1.25rem;
+  --lq-group-weight: 600;
+  --lq-group-tracking: -0.01125rem;
+  --lq-body-size: 0.8125rem;
+  --lq-body-leading: 1.21875rem;
+  --lq-body-weight: 400;
+  --lq-body-tracking: -0.005rem;
+  --lq-button-size: 0.78125rem;
+  --lq-button-leading: 1.125rem;
+  --lq-button-weight: 500;
+  --lq-button-tracking: -0.00375rem;
+  --lq-subtitle-size: 0.75rem;
+  --lq-subtitle-leading: 1.125rem;
+  --lq-subtitle-weight: 400;
+  --lq-subtitle-tracking: -0.0025rem;
+  --lq-meta-size: 0.71875rem;
+  --lq-meta-leading: 1.0625rem;
+  --lq-meta-weight: 400;
+  --lq-meta-tracking: 0;
+  --lq-eyebrow-size: 0.65625rem;
+  --lq-eyebrow-leading: 1rem;
+  --lq-eyebrow-weight: 400;
+  --lq-eyebrow-tracking: 0.04375rem;
+  --lq-space-0: 0;
+  --lq-space-2: 0.125rem;
+  --lq-space-4: 0.25rem;
+  --lq-space-6: 0.375rem;
+  --lq-space-8: 0.5rem;
+  --lq-space-10: 0.625rem;
+  --lq-space-12: 0.75rem;
+  --lq-space-16: 1rem;
+  --lq-space-20: 1.25rem;
+  --lq-space-24: 1.5rem;
+  --lq-space-32: 2rem;
+  --lq-space-40: 2.5rem;
+  --lq-space-48: 3rem;
+  --lq-space-64: 4rem;
+  --lq-radius-sm: 0.1875rem;
+  --lq-radius: 0.3125rem;
+  --lq-radius-lg: 0.4375rem;
+  --lq-radius-xl: 0.625rem;
+  --lq-nav-width: 13.5rem;
+  --lq-context-width: 14rem;
+  --lq-inspector-width: 20rem;
+  --lq-gutter: 1.5rem;
+  --lq-header-height: 3.75rem;
+  --lq-fast: 100ms;
+  --lq-normal: 160ms;
+  --lq-lane: 240ms;
+  --lq-ease: cubic-bezier(.2,.75,.25,1);
+}
+
+.lq {
+  color-scheme: dark;
+  --lq-bg: #18191c;
+  --lq-sidebar: #121316;
+  --lq-plate: #1e1f23;
+  --lq-surface: #232429;
+  --lq-panel: #202125;
+  --lq-field: #191a1d;
+  --lq-hover: #26272d;
+  --lq-selected: #303138;
+  --lq-border: #303138;
+  --lq-outline: #404148;
+  --lq-control: #858794;
+  --lq-ink: #f1f1f3;
+  --lq-text: #dedee2;
+  --lq-muted: #aaabb4;
+  --lq-dim: #9c9da7;
+  --lq-primary: #ededed;
+  --lq-on-primary: #0a0a0a;
+  --lq-primary-hover: #cfcfcf;
+  --lq-accent: #52a8ff;
+  --lq-amber: #ffb224;
+  --lq-red: #ff8080;
+  --lq-green: #5bd69b;
+  --lq-highlight: #10233c;
+  --lq-scrim: #00000099;
+}
+
+.lq[data-theme="light"] {
+  color-scheme: light;
+  --lq-bg: #f4f4f5;
+  --lq-sidebar: #ebebee;
+  --lq-plate: #ffffff;
+  --lq-surface: #e9eaee;
+  --lq-panel: #ffffff;
+  --lq-field: #ffffff;
+  --lq-hover: #e1e2e7;
+  --lq-selected: #e5e7ed;
+  --lq-border: #e6e6e6;
+  --lq-outline: #d6d6d6;
+  --lq-control: #737681;
+  --lq-ink: #171717;
+  --lq-text: #31363d;
+  --lq-muted: #454545;
+  --lq-dim: #616471;
+  --lq-primary: #171717;
+  --lq-on-primary: #ffffff;
+  --lq-primary-hover: #383838;
+  --lq-accent: #005fc5;
+  --lq-amber: #914800;
+  --lq-red: #bc2027;
+  --lq-green: #136c48;
+  --lq-highlight: #eaf5ff;
+  --lq-scrim: #00000045;
+}
+
+@media (prefers-color-scheme: light) {
+  .lq[data-theme="auto"] {
+    color-scheme: light;
+    --lq-bg: #f4f4f5;
+    --lq-sidebar: #ebebee;
+    --lq-plate: #ffffff;
+    --lq-surface: #e9eaee;
+    --lq-panel: #ffffff;
+    --lq-field: #ffffff;
+    --lq-hover: #e1e2e7;
+    --lq-selected: #e5e7ed;
+    --lq-border: #e6e6e6;
+    --lq-outline: #d6d6d6;
+    --lq-control: #737681;
+    --lq-ink: #171717;
+    --lq-text: #31363d;
+    --lq-muted: #454545;
+    --lq-dim: #616471;
+    --lq-primary: #171717;
+    --lq-on-primary: #ffffff;
+    --lq-primary-hover: #383838;
+    --lq-accent: #005fc5;
+    --lq-amber: #914800;
+    --lq-red: #bc2027;
+    --lq-green: #136c48;
+    --lq-highlight: #eaf5ff;
+    --lq-scrim: #00000045;
+  }
+}
+
+.lq {
+  --lq-row-height: 2.5625rem;
+  --lq-nav-height: 2.0625rem;
+  --lq-control-height: 1.875rem;
+  --lq-field-height: 2.125rem;
+  --lq-inset: 1rem;
+  --lq-section-gap: 1.5rem;
+}
+
+.lq[data-density="compact"] {
+  --lq-row-height: 2.125rem;
+  --lq-nav-height: 1.8125rem;
+  --lq-control-height: 1.75rem;
+  --lq-field-height: 1.875rem;
+  --lq-inset: 0.75rem;
+  --lq-section-gap: 1.25rem;
+}
+
+.lq[data-density="comfortable"] {
+  --lq-row-height: 3.0625rem;
+  --lq-nav-height: 2.5625rem;
+  --lq-control-height: 2.5rem;
+  --lq-field-height: 2.75rem;
+  --lq-inset: 1.25rem;
+  --lq-section-gap: 2rem;
+}

@@ -23,9 +23,9 @@ files that you can read, sync, back up or hand to another tool.
   filters, previews, tags and copy as Markdown.
 - **Reprocessing.** One command brings older captures up to what a new
   capture gets.
-- **[Kindle highlights](companion/kindle/README.md)** (optional). Run
-  `cptr kindle new` or `cptr kindle Deep Work new` in Terminal, or use
-  **Kindle** in Raycast. Missing highlights go straight into
+- **[Kindle highlights](companion/kindle/README.md)** (optional). Choose
+  books in Chrome and sync there, with `cptr kindle new` in Terminal or
+  with **Kindle** in Raycast. Missing highlights go straight into
   `~/cptr/processed/kindle/` as one Markdown file per book.
 - **Local.** Text recognition and PDF extraction run on your Mac, and there
   are no analytics.
@@ -75,7 +75,7 @@ To update later: `git pull && npm install && npm run build` in the clone.
 | Capture Full Screen | `cf` | Saves the main display. |
 | Capture Clipboard | `cc` | Saves the clipboard text, or a copied image file. |
 | Capture PDF | `cp` | Archives the PDFs selected in Finder, or the PDF open in the frontmost browser tab. |
-| [Kindle](companion/kindle/README.md) | | Enter `new` or `<book title> new` to import highlights. Requires the Kindle companion. |
+| [Kindle](companion/kindle/README.md) | | Enter `new` for the selection saved in Chrome or `<book title> new` for one book. Add `--full` to recheck every book in scope. |
 | Search Captures | `sc` | Full-text search across every capture. |
 | Recent Captures | `rc` | The newest 100 captures, with previews. |
 | Reprocess Captures | | Fills in text and Markdown that existing captures lack. |
@@ -181,9 +181,10 @@ Captures stay in the Captures Folder. Network access depends on the command.
 - **PDF in a browser tab.** Capture PDF downloads the tab's URL, logged out.
 - **Favicons.** Search and Recent look up a web page's favicon by hostname,
   through Raycast.
-- **Kindle.** The optional Chrome extension reads the signed-in Amazon
-  notebook and passes highlights to a local helper. It checks for new
-  passages only on request.
+- **Kindle.** Opening the optional Chrome extension loads your book list
+  from Kindle Notebook. On request, it sends highlights to a local helper.
+  A private JSON index lets repeat syncs skip unchanged books. Use
+  `cptr kindle new --full` to catch edits Amazon's book dates may miss.
 
 ## Limits
 

@@ -7,21 +7,23 @@ import { createInterface } from "node:readline";
 // The book title is a single literal argument, even for a pasted shell command.
 export function kindleArguments(query: string): string[] {
   const input = query.trim().replace(/^cptr\s+kindle\s+/i, "");
-  const match = input.match(/^(?:(.+)\s+)?new(\s+--dry-run)?$/i);
+  const match = input.match(/^(?:(.+)\s+)?new((?:\s+--(?:dry-run|full))*)$/i);
+  const flags = match?.[2].toLowerCase().match(/\S+/g) ?? [];
   const title = match?.[1]
     ?.trim()
     .replace(/^(["'])(.*)\1$/, "$2")
     .trim();
   if (
     !match ||
-    (title !== undefined && (!title || /(?:^|\s)--|^-/.test(title)))
+    new Set(flags).size !== flags.length ||
+    (title !== undefined && (!title || /(?:^|\s)-\S|^-/.test(title)))
   )
     throw new Error(
-      "Enter new or <book> new. Add --dry-run at the end to preview.",
+      "Enter new or <book> new. Add --dry-run to preview or --full to recheck every book in scope.",
     );
-  const args = title ? ["kindle", title, "new"] : ["kindle", "new"];
-  if (match[2]) args.push("--dry-run");
-  return args;
+  return title
+    ? ["kindle", title, "new", ...flags]
+    : ["kindle", "new", ...flags];
 }
 
 export async function importKindle(

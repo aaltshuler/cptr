@@ -1,105 +1,304 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="lq" data-theme="auto" data-density="standard">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>cptr Kindle</title>
     <link rel="icon" href="icons/32.png" />
+    <link rel="stylesheet" href="ledger/ledger-quiet.css" />
     <link rel="stylesheet" href="options.css" />
     <script type="module" src="options.js"></script>
   </head>
   <body>
-    <header>
-      <div class="brand">
-        <img src="icons/128.png" width="40" height="40" alt="" />cptr Kindle
+    <header class="mast">
+      <button class="lq-skip" id="skipBooks">Skip to sync controls</button>
+      <div class="brand lq-cluster">
+        <img src="icons/128.png" width="27" height="27" alt="" />
+        <strong>cptr Kindle</strong>
       </div>
-      <a
-        href="https://read.amazon.com/notebook"
-        target="_blank"
-        rel="noopener noreferrer"
-        >Open notebook <span aria-hidden="true">↗</span></a
-      >
+      <label class="search">
+        <i class="lq-icon" data-icon="search" aria-hidden="true"></i>
+        <input
+          class="lq-input"
+          type="search"
+          id="filter"
+          placeholder="Search by title, author or ASIN"
+          aria-label="Search by title, author or ASIN"
+          aria-controls="bookList"
+          autocomplete="off"
+          disabled
+        />
+      </label>
+      <div class="tools lq-cluster">
+        <span id="connection" class="lq-status" role="status">Connecting…</span>
+        <a
+          class="lq-button"
+          data-variant="ghost"
+          href="https://read.amazon.com/notebook"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Open notebook<i
+            class="lq-icon"
+            data-icon="arrow-up-right"
+            aria-hidden="true"
+          ></i
+        ></a>
+      </div>
     </header>
+    <div class="lq-cluster lq-spread lq-pad lq-surface" id="help" hidden>
+      <p>
+        Run <code>npm run setup</code> in <code>companion/kindle</code>, then
+        reload the extension. Use one Chrome profile at a time.
+      </p>
+      <button class="lq-button" id="reconnect">Reconnect</button>
+    </div>
     <main>
-      <section class="connection" aria-label="Local connection">
-        <div>
-          <strong id="connection" role="status"
-            >Connecting to the local helper…</strong
-          >
-          <p id="help" hidden>
-            Run <code>npm run setup</code> in <code>companion/kindle</code>,
-            then reconnect. Use one Chrome profile at a time.
+      <section class="shelf" aria-labelledby="libraryHeading">
+        <div class="lq-cluster lq-spread">
+          <h1 id="libraryHeading" class="lq-title">
+            Kindle library <span class="lq-meta" id="total"></span>
+          </h1>
+          <div class="lq-cluster">
+            <button
+              class="lq-button"
+              id="selectedOnly"
+              aria-pressed="false"
+              disabled
+            >
+              <i class="lq-icon" data-icon="filter" aria-hidden="true"></i>
+              Selected only
+            </button>
+            <button class="lq-button" id="countBooks" disabled>
+              Count highlights
+            </button>
+            <button class="lq-button" id="refresh">
+              <i class="lq-icon" data-icon="repeat" aria-hidden="true"></i>
+              Refresh library
+            </button>
+          </div>
+        </div>
+        <div class="bookbar lq-cluster">
+          <div id="bulk" role="group" aria-label="Entire library">
+            <button
+              class="lq-button"
+              data-variant="ghost"
+              id="selectAll"
+              title="Choose all current books as a fixed list"
+              disabled
+            >
+              Select all
+            </button>
+            <button
+              class="lq-button"
+              data-variant="ghost"
+              id="selectNone"
+              title="Clear all choices, including unavailable books"
+              disabled
+            >
+              Select none
+            </button>
+          </div>
+          <div id="matches" role="group" aria-label="Filtered books" hidden>
+            <button class="lq-button" data-variant="ghost" id="selectMatches">
+              Select shown
+            </button>
+            <button class="lq-button" data-variant="ghost" id="clearMatches">
+              Deselect shown
+            </button>
+          </div>
+          <span id="countStatus" class="lq-subtitle" role="status"></span>
+          <span id="matchCount" class="lq-meta" role="status"></span>
+        </div>
+        <div id="shelfScroll" class="lq-surface">
+          <table class="lq-table" aria-label="Books in Kindle Notebook">
+            <thead>
+              <tr>
+                <th scope="col">Title</th>
+                <th scope="col">Author</th>
+                <th scope="col" class="lq-numeric">ASIN</th>
+                <th
+                  scope="col"
+                  class="lq-numeric"
+                  id="highlightHeading"
+                  aria-sort="none"
+                >
+                  <button id="sortHighlights" disabled>
+                    Highlights
+                    <svg
+                      aria-hidden="true"
+                      width="12"
+                      height="16"
+                      viewBox="0 0 12 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M3 6l3-3 3 3" />
+                      <path d="M3 10l3 3 3-3" />
+                    </svg>
+                  </button>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="bookList"></tbody>
+          </table>
+          <p id="libraryStatus" class="lq-subtitle" role="status">
+            Reading your Kindle library…
           </p>
         </div>
-        <button id="reconnect" hidden>Reconnect</button>
       </section>
-      <h1>Import your highlights</h1>
-      <p>
-        Keep Chrome open and sign in to Kindle Notebook. Run a command in
-        Terminal to save one Markdown file per book in
-        <code>processed/kindle/</code>.
-      </p>
-      <section class="commands" aria-label="Terminal commands">
-        <div>
-          <span>All books</span>
-          <code>cptr kindle new</code>
-          <button id="copyCommand" aria-label="Copy command for all books">
-            Copy
+
+      <aside aria-labelledby="syncHeading">
+        <h2 id="syncHeading" class="lq-cluster lq-group" tabindex="-1">
+          <i class="lq-icon" data-icon="bookmark" aria-hidden="true"></i>
+          Sync highlights
+        </h2>
+        <div class="lq-segments" role="group" aria-label="Books to sync">
+          <button id="allBooks" aria-pressed="false" disabled>All books</button>
+          <button id="chooseBooks" aria-pressed="false" disabled>
+            Choose books
           </button>
         </div>
-        <div>
-          <span>One book</span>
-          <code>cptr kindle "Book title" new</code>
+        <h3 id="scope" class="lq-heading" aria-live="polite">
+          Loading settings…
+        </h3>
+        <p class="lq-subtitle" id="scopeHint"></p>
+        <div id="missing" hidden>
+          <p id="missingText" class="lq-subtitle" data-tone="warning"></p>
+          <button class="lq-button" id="removeMissing">
+            Remove unavailable books
+          </button>
         </div>
-      </section>
-      <p>
-        In Raycast, choose <strong>Cptr → Kindle</strong> and enter
-        <code>new</code> or <code>Book title new</code>. The first run imports
-        all available passages for the selected books. Add
-        <code>--dry-run</code> to preview changes.
-      </p>
-      <section class="diagnostics">
-        <h2>Check notebook access</h2>
-        <p>
-          Test a sample or the full library without writing files. Both checks
-          read the full book list. A full check can take several minutes.
-        </p>
-        <div class="actions">
-          <button id="sample" class="primary">Check 5 books</button>
-          <button id="full">Check all books</button>
-          <button id="stop" hidden>Stop</button>
-          <label
-            >Expected books
+        <div id="changes" hidden>
+          <p class="lq-status" data-tone="warning">
+            <span class="lq-dot"></span>Unsaved changes
+          </p>
+          <div class="action-row">
+            <button class="lq-button" id="discard">Discard changes</button>
+            <button class="lq-button" data-variant="primary" id="save">
+              Save selection
+            </button>
+          </div>
+        </div>
+        <div class="sync-controls">
+          <label class="lq-field-row" for="fullSync">
+            <span>
+              <span class="lq-label">Recheck every book in scope</span>
+              <span class="lq-subtitle" id="fullHint"
+                >Bypass the index for this run.</span
+              >
+            </span>
             <input
-              type="number"
-              id="expected"
-              min="0"
-              step="1"
-              placeholder="Optional"
-          /></label>
-        </div>
-        <p id="status" role="status"></p>
-        <div id="results" hidden>
-          <div class="metrics">
-            <div><output id="books"></output>Books found</div>
-            <div><output id="checked"></output>Books checked</div>
-            <div><output id="highlights"></output>Highlights</div>
-            <div><output id="notes"></output>Notes</div>
-          </div>
-          <details>
-            <summary>Diagnostic details</summary>
-            <dl id="detail"></dl>
-          </details>
-          <div class="actions report">
-            <p>Reports contain counts and status only.</p>
-            <button id="copy" disabled>Copy report</button>
+              class="lq-switch"
+              id="fullSync"
+              type="checkbox"
+              role="switch"
+              disabled
+            />
+          </label>
+          <div class="action-row">
+            <button class="lq-button" id="preview" disabled>
+              <i class="lq-icon" data-icon="eye" aria-hidden="true"></i>Preview
+            </button>
+            <button class="lq-button" id="sync" data-variant="primary" disabled>
+              <i class="lq-icon" data-icon="download" aria-hidden="true"></i
+              ><span id="syncLabel">Sync now</span>
+            </button>
           </div>
         </div>
-      </section>
+        <p id="syncStatus" role="status"></p>
+        <section class="destination">
+          <h3 class="lq-eyebrow">Chrome saves to</h3>
+          <div class="lq-surface">
+            <i class="lq-icon" data-icon="folder" aria-hidden="true"></i>
+            <code id="destination">Connecting…</code>
+          </div>
+          <p class="lq-subtitle">
+            Terminal and Raycast use this selection for <code>new</code>.
+            Removing a book keeps its saved highlights.
+          </p>
+        </section>
+        <details class="extra">
+          <summary class="lq-group">
+            <i class="lq-icon" data-icon="terminal" aria-hidden="true"></i>
+            Terminal and Raycast
+            <i class="lq-icon" data-icon="right" aria-hidden="true"></i>
+          </summary>
+          <section class="commands lq-stack" aria-label="Terminal commands">
+            <div class="lq-cluster lq-spread">
+              <span class="lq-label">Saved selection</span>
+              <button
+                class="lq-button"
+                id="copyCommand"
+                aria-label="Copy command for saved selection"
+              >
+                Copy
+              </button>
+            </div>
+            <code class="lq-surface">cptr kindle new</code>
+            <span class="lq-label">One book</span>
+            <code class="lq-surface">cptr kindle "Book title" new</code>
+            <p class="lq-subtitle">
+              In Raycast, choose <strong>Cptr → Kindle</strong> and enter
+              <code>new</code> or <code>Book title new</code>. Naming a book
+              overrides the selection for that run. Add
+              <code>--dry-run</code> to preview changes. Add
+              <code>--full</code> to bypass the index for the books in scope.
+            </p>
+          </section>
+        </details>
+        <details class="extra">
+          <summary class="lq-group">
+            <i class="lq-icon" data-icon="activity" aria-hidden="true"></i>
+            Notebook diagnostics
+            <i class="lq-icon" data-icon="right" aria-hidden="true"></i>
+          </summary>
+          <section class="diagnostics lq-stack">
+            <h3 class="lq-label">Check notebook access</h3>
+            <p class="lq-subtitle">
+              Both checks read the full book list without writing files.
+              Checking every book can take several minutes.
+            </p>
+            <label class="lq-field-row lq-label"
+              >Expected books
+              <input
+                class="lq-input"
+                type="number"
+                id="expected"
+                min="0"
+                step="1"
+                placeholder="Optional"
+              />
+            </label>
+            <div class="lq-cluster">
+              <button class="lq-button" id="sample">Check 5 books</button>
+              <button class="lq-button" id="full">Check all books</button>
+              <button class="lq-button" id="stop" hidden>Stop</button>
+            </div>
+            <p id="status" role="status"></p>
+            <div id="results" class="lq-stack" hidden>
+              <div class="metrics lq-surface lq-subtitle">
+                <div><output id="books"></output>Books found</div>
+                <div><output id="checked"></output>Books checked</div>
+                <div><output id="highlights"></output>Highlights</div>
+                <div><output id="notes"></output>Notes</div>
+              </div>
+              <details>
+                <summary class="lq-label">Diagnostic details</summary>
+                <dl id="detail"></dl>
+              </details>
+              <p class="lq-subtitle">Reports contain counts and status only.</p>
+              <button class="lq-button" id="copy" disabled>Copy report</button>
+            </div>
+          </section>
+        </details>
+        <footer class="lq-cluster lq-spread lq-subtitle">
+          <span>Sync runs only on request</span>
+          <span class="lq-meta" id="version"></span>
+        </footer>
+      </aside>
     </main>
-    <footer>
-      <span>cptr Kindle <span id="version"></span></span
-      ><span>Checks run only on request</span>
-    </footer>
   </body>
 </html>

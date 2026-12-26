@@ -38,7 +38,7 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   const runtime = {
     id,
     getURL,
-    getManifest: () => ({ version: "0.2.0" }),
+    getManifest: () => ({ version: "0.3.0" }),
     onInstalled: { addListener() {} },
     onStartup: {
       addListener(listener: typeof startup) {
@@ -127,12 +127,23 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     return html(
       url.searchParams.has("asin")
         ? '<div class="a-row a-spacing-base"><span id="highlight">Private quote</span></div><input class="kp-notebook-annotations-next-page-start" value="">'
-        : '<div class="kp-notebook-library-each-book" id="B001234567"><h2>Private title</h2></div><input class="kp-notebook-library-next-page-start" value="">',
+        : '<div class="kp-notebook-library-each-book" id="B001234567"><img src="https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg"><h2>Private title</h2></div><input class="kp-notebook-library-next-page-start" value="">',
     );
   });
   await import("../src/worker.js");
   startup();
   receive({ ready: true });
+  respond = (message) => {
+    const { controlId, command } = message as {
+      controlId: number;
+      command: unknown;
+    };
+    assert.deepEqual(command, { type: "status" });
+    receive({
+      controlId,
+      result: { selection: null, destination: "/archive/processed/kindle" },
+    });
+  };
   await import("../src/options.js");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(get("connection").textContent, "Local helper connected");
@@ -140,7 +151,21 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   assert.equal(copied, "cptr kindle new");
   // Linkedom doesn't implement native constraint validation.
   (get("expected") as HTMLInputElement).reportValidity = () => true;
-  assert.equal(requests, 0);
+  // Opening the library reads the shelf. Diagnostics and copied reports
+  // remain separate from the title list and never contain notebook text.
+  assert.equal(requests, 1);
+  assert.match(get("bookList").textContent!, /Private title/);
+  assert.equal(
+    get("bookList").querySelector("img")?.src,
+    "https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg",
+  );
+  assert.doesNotMatch(document.body.textContent!, /Private quote/);
+  await click("countBooks");
+  assert.equal(requests, 2);
+  assert.equal(get("highlights-B001234567").textContent, "1");
+  assert.equal(get("countBooks").textContent, "Recount highlights");
+  assert.doesNotMatch(document.body.textContent!, /Private quote/);
+  requests = 0;
   await click("sample");
   assert.equal(requests, 2);
   assert.equal(get("books").textContent, "1");
@@ -148,7 +173,10 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   await click("copy");
   assert.match(JSON.parse(copied).result, /sample checked/i);
   assert.equal(JSON.parse(copied).highlights, 1);
-  assert.doesNotMatch(copied + document.body.textContent, /Private|B001234567/);
+  assert.doesNotMatch(
+    copied + get("results").textContent,
+    /Private|B001234567|81TestABcLL|media-amazon/,
+  );
   responseMode = "missing-marker";
   await click("full");
   await click("copy");
@@ -173,8 +201,8 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     assert.match(JSON.parse(copied).result, reason);
     assert.equal(JSON.parse(copied).requests, 1);
     assert.doesNotMatch(
-      copied + document.body.textContent,
-      /Private|B001234567/,
+      copied + get("results").textContent,
+      /Private|B001234567|81TestABcLL|media-amazon/,
     );
   }
   // Only the importer gets passage text. Browser diagnostics stay aggregate.
@@ -206,5 +234,8 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     },
   });
   await click("copy");
-  assert.doesNotMatch(copied + document.body.textContent, /Private|B001234567/);
+  assert.doesNotMatch(
+    copied + get("results").textContent,
+    /Private|B001234567|81TestABcLL|media-amazon/,
+  );
 });

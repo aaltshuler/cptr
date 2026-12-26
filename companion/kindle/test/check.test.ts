@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { check, type Read } from "../src/check.js";
-import type { Book, Page, PageRequest, Row } from "../src/notebook.js";
+import { check, countHighlights, type Read } from "../src/check.js";
+import {
+  ProbeError,
+  type Book,
+  type Page,
+  type PageRequest,
+  type Row,
+} from "../src/notebook.js";
 
 const books: Book[] = Array.from({ length: 6 }, (_, i) => ({
   asin: "B00000000" + i,
@@ -38,6 +44,78 @@ function sequence(...pages: Page[]): Read {
     return page;
   };
 }
+
+test("counts readable highlights once across pages, even with a publisher warning", async () => {
+  const { asin } = books[0];
+  const read = sequence(
+    {
+      ...detail,
+      rows: [
+        { ...row, id: "first" },
+        { ...row, note: true, highlight: false },
+      ],
+      next: "more",
+      limit: "state",
+      expected: null,
+    },
+    {
+      ...detail,
+      rows: [
+        { ...row, id: "second", note: true },
+        { ...row, highlight: false },
+      ],
+      expected: 2,
+      next: null,
+      limitWarning: true,
+    },
+  );
+  const requests: PageRequest[] = [];
+  const count = await countHighlights(async (request) => {
+    requests.push(request);
+    return read(request);
+  }, asin);
+  assert.equal(count, 2);
+  assert.deepEqual(requests, [
+    { kind: "book", asin },
+    { kind: "book", asin, token: "more", limit: "state" },
+  ]);
+});
+
+test("an explicit empty book or a complete notes-only book has zero highlights", async () => {
+  const { asin } = books[0];
+  const empty = { ...detail, rows: [], expected: 0, next: null };
+  const notes = {
+    ...detail,
+    rows: [{ ...row, highlight: false, note: true }],
+    expected: null,
+  };
+  assert.equal(await countHighlights(sequence(empty), asin), 0);
+  assert.equal(await countHighlights(sequence(notes), asin), 0);
+});
+
+test("incomplete or inconsistent books never return a partial highlight count", async () => {
+  const page = { ...detail, expected: null };
+  const first = { ...page, next: "more" };
+  const rows = [{ ...row, id: "duplicate" }];
+  const cases: [RegExp, ...Page[]][] = [
+    [/verify the end/i, { ...page, next: null }],
+    [/verify the end/i, { ...page, rows: [] }],
+    [/duplicate annotation/i, { ...first, rows }, { ...page, rows }],
+    [/page repeated/i, first, first],
+    [/conflicting/i, { ...first, expected: 1 }, { ...page, expected: 2 }],
+    [/total differs/i, { ...page, expected: 2, limitWarning: true }],
+  ];
+  for (const [message, ...pages] of cases) {
+    await assert.rejects(
+      countHighlights(sequence(...pages), books[0].asin),
+      (error) => {
+        assert.ok(error instanceof ProbeError);
+        assert.match(error.message, message);
+        return true;
+      },
+    );
+  }
+});
 
 test("later pages can supply a missing total but cannot contradict one", async () => {
   const first = { ...detail, next: "next", expected: null };

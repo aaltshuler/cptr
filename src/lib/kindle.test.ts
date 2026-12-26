@@ -5,10 +5,33 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { importKindle, kindleArguments } from "./kindle";
 
-test("Raycast only requests the full library for an explicit new", () => {
+test("Raycast only requests the saved scope for an explicit new", () => {
   assert.deepEqual(kindleArguments(" new "), ["kindle", "new"]);
   assert.deepEqual(kindleArguments("cptr kindle NEW"), ["kindle", "new"]);
   for (const query of ["", "  ", '"" new', "--help new", "Deep Work"])
+    assert.throws(() => kindleArguments(query), /Enter new/);
+});
+
+test("full rechecks keep the title and accept both flag orders exactly once", () => {
+  assert.deepEqual(kindleArguments("new --full"), ["kindle", "new", "--full"]);
+  for (const flags of [
+    ["--dry-run", "--full"],
+    ["--full", "--dry-run"],
+  ]) {
+    assert.deepEqual(
+      kindleArguments('cptr kindle "Deep Work" new ' + flags.join("  ")),
+      ["kindle", "Deep Work", "new", ...flags],
+    );
+  }
+  for (const query of [
+    "new --full --full",
+    "new --dry-run --full --DRY-RUN",
+    "new --full --unknown",
+    "Deep Work --full new",
+    "Deep Work -f new",
+    "new --full=true",
+    "--full",
+  ])
     assert.throws(() => kindleArguments(query), /Enter new/);
 });
 
@@ -80,6 +103,14 @@ test("Raycast passes literal argv and the captures folder, streams progress and 
     "kindle",
     title,
     "new",
+    "--dry-run",
+  ]);
+  assert.deepEqual(JSON.parse(await run(title + " new --full --dry-run")), [
+    root,
+    "kindle",
+    title,
+    "new",
+    "--full",
     "--dry-run",
   ]);
   await assert.rejects(run("new"), /Open Chrome and sign in/);

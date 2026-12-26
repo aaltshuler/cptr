@@ -1,0 +1,27 @@
+.lq {
+  --lq-icon-names: activity arrow-up-right bookmark download eye filter folder repeat right search terminal;
+}
+
+.lq .lq-icon {
+  --lq-mask: linear-gradient(transparent, transparent);
+  display: inline-block;
+  flex: none;
+  width: var(--lq-icon-size, 16px);
+  height: var(--lq-icon-size, 16px);
+  vertical-align: -0.125em;
+  background-color: currentColor;
+  -webkit-mask: var(--lq-mask) center / contain no-repeat;
+  mask: var(--lq-mask) center / contain no-repeat;
+}
+
+.lq .lq-icon[data-icon="activity"] { --lq-mask: url("../assets/icons/activity.svg"); }
+.lq .lq-icon[data-icon="arrow-up-right"] { --lq-mask: url("../assets/icons/arrow-up-right.svg"); }
+.lq .lq-icon[data-icon="bookmark"] { --lq-mask: url("../assets/icons/bookmark.svg"); }
+.lq .lq-icon[data-icon="download"] { --lq-mask: url("../assets/icons/download.svg"); }
+.lq .lq-icon[data-icon="eye"] { --lq-mask: url("../assets/icons/eye.svg"); }
+.lq .lq-icon[data-icon="filter"] { --lq-mask: url("../assets/icons/filter.svg"); }
+.lq .lq-icon[data-icon="folder"] { --lq-mask: url("../assets/icons/folder.svg"); }
+.lq .lq-icon[data-icon="repeat"] { --lq-mask: url("../assets/icons/repeat.svg"); }
+.lq .lq-icon[data-icon="right"] { --lq-mask: url("../assets/icons/right.svg"); }
+.lq .lq-icon[data-icon="search"] { --lq-mask: url("../assets/icons/search.svg"); }
+.lq .lq-icon[data-icon="terminal"] { --lq-mask: url("../assets/icons/terminal.svg"); }

@@ -1,9 +1,14 @@
-import { parseImportPage, parsePage, ProbeError } from "./notebook.js";
+import {
+  parseImportPage,
+  parsePage,
+  parsePickerPage,
+  ProbeError,
+} from "./notebook.js";
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || message?.action !== "parse") return;
   // Service-worker senders can omit the URL. Exclude document and tab
-  // senders for both modes, since even probe pages carry private cursors.
+  // senders for all modes, since even probe pages carry private cursors.
   if (
     sender.tab ||
     sender.documentId ||
@@ -14,7 +19,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (typeof message.html !== "string")
       throw new ProbeError("Expected a notebook HTML response.");
     const doc = new DOMParser().parseFromString(message.html, "text/html");
-    const parse = message.importing === true ? parseImportPage : parsePage;
+    const parse =
+      message.mode === "picker"
+        ? parsePickerPage
+        : message.mode === "import"
+          ? parseImportPage
+          : parsePage;
     reply({ page: parse(doc, message.request) });
   } catch (error) {
     reply({
