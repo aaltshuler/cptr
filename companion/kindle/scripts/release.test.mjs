@@ -52,11 +52,20 @@ test("MV3 requests only the notebook host and the two required Chrome APIs", () 
       "frame-ancestors 'none'",
       "script-src 'self'",
       "style-src 'self'",
-      "img-src 'self'",
+      "img-src 'self' https://m.media-amazon.com/images/I/",
       "font-src 'self'",
       "connect-src https://read.amazon.com/notebook",
     ].sort(),
   );
+});
+
+test("the offscreen page blocks all images before loading the notebook parser", () => {
+  const { document } = parseHTML(read("offscreen.html"));
+  const [policy, parser] = document.querySelectorAll(
+    'head > meta[http-equiv="Content-Security-Policy"], script',
+  );
+  assert.equal(policy?.getAttribute("content"), "img-src 'none'");
+  assert.equal(parser?.getAttribute("src"), "offscreen.js");
 });
 
 test("Chrome receives transparent PNGs in each declared size, rendered from the SVG", () => {

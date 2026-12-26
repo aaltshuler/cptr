@@ -2,6 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
+import type { PickerBook } from "../src/notebook.js";
 import { initPicker } from "../src/picker.js";
 import {
   isControl,
@@ -43,7 +44,7 @@ function page(t: TestContext, selection: Selection) {
   };
   const sent: Control[] = [];
   const host = {
-    shelf: { books: shelf } as { books: typeof shelf } | { error: string },
+    shelf: { books: shelf } as { books: PickerBook[] } | { error: string },
     result: { selection, destination } as ControlResult,
     async sendMessage(message: { action: string; command: Control }) {
       if (message.action === "library") return host.shelf;
@@ -69,6 +70,69 @@ function page(t: TestContext, selection: Selection) {
   }
   return { get, button, click, check, choose, filter, sent, host };
 }
+
+test("covers load lazily, keep the title accessible and fall back in place", async (t) => {
+  const { get, host, filter, choose, click, sent } = page(t, null);
+  host.shelf = {
+    books: [
+      { ...shelf[0], coverId: "81TestABcLL" },
+      { ...shelf[1], coverId: "https://example.org/cover.jpg" },
+      shelf[2],
+    ],
+  };
+  await initPicker();
+  const list = get("bookList");
+  const slots = list.querySelectorAll("label .cover");
+  assert.equal(slots.length, 3);
+  assert.equal(slots[0].getAttribute("aria-hidden"), "true");
+  assert.equal(slots[0].parentElement?.textContent, shelf[0].title);
+  assert.equal(list.querySelectorAll("img").length, 1);
+  const image = slots[0].querySelector("img")!;
+  assert.equal(
+    image.src,
+    "https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg",
+  );
+  assert.equal(image.alt, "");
+  assert.equal(image.loading, "lazy");
+  assert.equal(image.decoding, "async");
+  assert.equal(image.referrerPolicy, "no-referrer");
+  filter("81TestABcLL");
+  assert.equal(get("matchCount").textContent, "0 books shown");
+  filter("eva");
+  assert.equal(slots[0].querySelector("img"), image);
+  image.onerror!.call(image, "unavailable");
+  assert.equal(list.querySelector("img"), null);
+  assert.ok(list.contains(slots[0]));
+  choose(0);
+  await click("save");
+  assert.deepEqual(sent.at(-1), {
+    type: "save",
+    selection: [shelf[1].asin, shelf[2].asin],
+  });
+});
+
+test("display real covers and keep the placeholder for single-pixel images", async (t) => {
+  const { get, host } = page(t, null);
+  host.shelf = {
+    books: [
+      { ...shelf[0], coverId: "81TestABcLL" },
+      { ...shelf[1], coverId: "71TestDEFLL" },
+    ],
+  };
+  await initPicker();
+  const list = get("bookList");
+  const [cover, pixel] = list.querySelectorAll("img");
+  for (const image of [cover, pixel]) {
+    Object.defineProperties(image, {
+      naturalWidth: { value: image === cover ? 100 : 1 },
+      naturalHeight: { value: image === cover ? 160 : 1 },
+    });
+    image.dispatchEvent(new image.ownerDocument.defaultView!.Event("load"));
+  }
+  assert.ok(cover.classList.contains("loaded"));
+  assert.equal(list.querySelector("img"), cover);
+  assert.ok(!list.contains(pixel));
+});
 
 test("filtering and bulk edits preserve hidden choices and save only IDs", async (t) => {
   const { get, button, click, check, choose, filter, sent } = page(t, null);

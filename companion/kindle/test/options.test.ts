@@ -127,7 +127,7 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     return html(
       url.searchParams.has("asin")
         ? '<div class="a-row a-spacing-base"><span id="highlight">Private quote</span></div><input class="kp-notebook-annotations-next-page-start" value="">'
-        : '<div class="kp-notebook-library-each-book" id="B001234567"><h2>Private title</h2></div><input class="kp-notebook-library-next-page-start" value="">',
+        : '<div class="kp-notebook-library-each-book" id="B001234567"><img src="https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg"><h2>Private title</h2></div><input class="kp-notebook-library-next-page-start" value="">',
     );
   });
   await import("../src/worker.js");
@@ -155,6 +155,10 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   // remain separate from the title list and never contain notebook text.
   assert.equal(requests, 1);
   assert.match(get("bookList").textContent!, /Private title/);
+  assert.equal(
+    get("bookList").querySelector("img")?.src,
+    "https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg",
+  );
   assert.doesNotMatch(document.body.textContent!, /Private quote/);
   requests = 0;
   await click("sample");
@@ -166,7 +170,7 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   assert.equal(JSON.parse(copied).highlights, 1);
   assert.doesNotMatch(
     copied + get("results").textContent,
-    /Private|B001234567/,
+    /Private|B001234567|81TestABcLL|media-amazon/,
   );
   responseMode = "missing-marker";
   await click("full");
@@ -193,7 +197,7 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     assert.equal(JSON.parse(copied).requests, 1);
     assert.doesNotMatch(
       copied + get("results").textContent,
-      /Private|B001234567/,
+      /Private|B001234567|81TestABcLL|media-amazon/,
     );
   }
   // Only the importer gets passage text. Browser diagnostics stay aggregate.
@@ -227,6 +231,6 @@ test("a diagnostic check renders and copies counts only, including on failure", 
   await click("copy");
   assert.doesNotMatch(
     copied + get("results").textContent,
-    /Private|B001234567/,
+    /Private|B001234567|81TestABcLL|media-amazon/,
   );
 });

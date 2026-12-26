@@ -1,16 +1,19 @@
 import {
   notebookURL,
   ProbeError,
-  type ImportBook,
+  type PickerBook,
+  type PickerPage,
   type PageRequest,
   type ImportPage,
   type Reply,
 } from "./notebook.js";
+import { isCoverId } from "./covers.js";
 import { requestPacer } from "./pace.js";
 import { library } from "./library.js";
 import { isControl, isControlResult, type ControlResult } from "./selection.js";
 
-type ResponseMessage = Reply | { page: ImportPage };
+type ReadMode = "diagnostic" | "import" | "picker";
+type ResponseMessage = Reply | { page: ImportPage | PickerPage };
 const host = "com.cptr.kindle";
 const optionsPage = chrome.runtime.getURL("options.html");
 const maxPage = 8 * 1024 * 1024;
@@ -22,7 +25,7 @@ let idle: ReturnType<typeof setTimeout> | undefined;
 
 async function parse(
   request: PageRequest,
-  importing: boolean,
+  mode: ReadMode,
   html: string,
 ): Promise<ResponseMessage> {
   clearTimeout(idle);
@@ -43,7 +46,7 @@ async function parse(
       action: "parse",
       request,
       html,
-      importing,
+      mode,
     });
     if (!result || (!result.error && result.page?.kind !== request.kind))
       throw new ProbeError(
@@ -80,7 +83,7 @@ async function htmlBody(response: Response) {
 
 async function read(
   request: PageRequest,
-  importing: boolean,
+  mode: ReadMode,
 ): Promise<ResponseMessage> {
   const url = notebookURL(request);
   const response = await fetch(url, {
@@ -105,15 +108,15 @@ async function read(
     );
   if (!/^text\/html(?:;|$)/i.test(response.headers.get("content-type") ?? ""))
     throw new ProbeError("Expected a Kindle notebook HTML page.");
-  return parse(request, importing, await htmlBody(response));
+  return parse(request, mode, await htmlBody(response));
 }
 
 function schedule(
   request: PageRequest,
-  importing: boolean,
+  mode: ReadMode,
 ): Promise<ResponseMessage> {
   const result = queue
-    .then(() => read(request, importing))
+    .then(() => read(request, mode))
     .catch((error: unknown) => ({
       error:
         error instanceof ProbeError
@@ -128,7 +131,7 @@ function schedule(
 
 // Concurrent options pages can share a shelf read. Never cache a completed
 // list across account changes or forward private pagination data to the UI.
-let listing: Promise<{ books: ImportBook[] } | { error: string }> | undefined;
+let listing: Promise<{ books: PickerBook[] } | { error: string }> | undefined;
 function listBooks() {
   if (listing) return listing;
   const pace = requestPacer();
@@ -136,17 +139,24 @@ function listBooks() {
     if (request.kind !== "library")
       throw new ProbeError("Expected a book list.");
     await pace();
-    const response = await schedule(request, true);
+    const response = await schedule(request, "picker");
     if ("error" in response) throw new ProbeError(response.error);
     const { page } = response;
     if (page.kind !== "library") throw new ProbeError("Expected a book list.");
     return {
       kind: "library",
       next: page.next,
-      books: page.books.map(({ asin, title, author }) => {
+      books: page.books.map((book): PickerBook => {
+        const { asin, title, author } = book;
         if (typeof title !== "string" || typeof author !== "string")
           throw new ProbeError("Expected Kindle book metadata.");
-        return { asin, title, author };
+        const coverId = "coverId" in book ? book.coverId : undefined;
+        return {
+          asin,
+          title,
+          author,
+          ...(isCoverId(coverId) ? { coverId } : {}),
+        };
       }),
     };
   })
@@ -269,7 +279,7 @@ function connectImporter(): Promise<boolean> {
     }
     if (!Number.isSafeInteger(message?.seq) || message.seq <= 0) return;
     const { seq, request } = message;
-    void schedule(request, true).then((reply) => post({ seq, reply }));
+    void schedule(request, "import").then((reply) => post({ seq, reply }));
   });
   return connected;
 }
@@ -296,7 +306,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     void control(message.command).then(reply);
   } else if (message?.action === "read") {
     // Browser diagnostics can never switch to the private import payload.
-    void schedule(message.request, false).then(reply);
+    void schedule(message.request, "diagnostic").then(reply);
   } else return;
   return true;
 });

@@ -11,9 +11,10 @@ the record of what has been imported.
 
 ### Chrome picker
 
-Opening **cptr Kindle** or clicking **Refresh library** reads the complete
-book list. Show each title, author and ASIN. Searching matches all terms
-across those fields. **Selected only** narrows the view further. Filtering
+Opening **cptr Kindle** from the monochrome open book icon or clicking
+**Refresh library** reads the complete book list. Show a cover thumbnail
+beside each title, author and ASIN. Searching matches all terms across
+the text fields. **Selected only** narrows the view further. Filtering
 alone never changes the selection.
 
 - **Select all** adds every book in the current library to a fixed list,
@@ -220,14 +221,25 @@ the tab does not cancel the job. Keep Chrome running.
    and token. In each import or picker library load, serialize requests
    and space their starts at least 400 ms apart. Count network and
    parsing time toward that interval.
-4. Parse HTML in an offscreen document. Send only ASINs, titles and
-   authors to the picker. Keep the notebook list in memory. Return
+4. Parse HTML in an offscreen document with an `img-src 'none'` policy
+   in effect before the parser loads. Send only ASINs, titles, authors and
+   optional cover image IDs to the picker. Keep the book list in memory. Return
    passage text and notes only to the local importer for sync or preview.
    Diagnostic reports contain counts and status only and cover the
    sample or full notebook independently of the saved selection.
    Stop on redirects, sign-in challenges, repeated cursors, duplicate
    annotation ids, missing end markers without totals or conflicting
    totals. A publisher warning by itself permits saving readable passages.
+
+### Cover thumbnails
+
+Use the existing book list for covers without additional notebook
+requests. Only the picker loads thumbnails. Set `loading="lazy"` and
+`referrerpolicy="no-referrer"` before setting the image source. Restrict
+remote images to `https://m.media-amazon.com/images/I/` in the extension
+page policy. Keep host permissions and `connect-src` unchanged. Use a
+local placeholder for missing, invalid or failed images. Never archive
+covers or their URLs.
 
 ## 5. Verification
 

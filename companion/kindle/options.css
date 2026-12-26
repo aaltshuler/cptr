@@ -63,6 +63,11 @@ main {
   min-height: 0;
 }
 .shelf {
+  --cover-width: 1.625rem;
+  --cover-start: 2.25rem;
+  --title-start: calc(
+    var(--cover-start) + var(--cover-width) + var(--lq-space-10)
+  );
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -118,7 +123,7 @@ main {
   background: var(--lq-plate);
 }
 .lq-table thead th:first-child {
-  padding-inline-start: 2.25rem;
+  padding-inline-start: var(--title-start);
 }
 .lq-table thead th:nth-child(2) {
   width: 25%;
@@ -147,6 +152,38 @@ main {
 .book .lq-check {
   accent-color: var(--lq-muted);
 }
+.cover {
+  flex: none;
+  width: var(--cover-width);
+  height: 2.5rem;
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--lq-surface);
+  border-radius: var(--lq-radius-sm);
+  outline: 1px solid var(--lq-border);
+}
+.cover::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 0.875rem;
+  height: 0.875rem;
+  background: var(--lq-dim);
+  mask: url("ledger/assets/icons/bookmark.svg") center / contain no-repeat;
+}
+.cover img {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: inherit;
+  opacity: 0;
+}
+.cover img.loaded {
+  opacity: 1;
+}
 main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
   accent-color: var(--lq-accent);
 }
@@ -170,7 +207,7 @@ main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
   .lq-table :is(thead, tbody) {
     display: block;
   }
-  .lq-table tr {
+  .lq-table tr:not([hidden]) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -185,11 +222,24 @@ main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
   .lq-table .book th {
     align-self: end;
     padding-block: var(--lq-space-8) 0;
+    padding-inline-start: var(--title-start);
+  }
+  .book .lq-check,
+  .book .cover {
+    position: absolute;
+    inset-block-start: 50%;
+    transform: translateY(-50%);
+  }
+  .book .lq-check {
+    inset-inline-start: 0.6875rem;
+  }
+  .book .cover {
+    inset-inline-start: var(--cover-start);
   }
   .lq-table .author {
     grid-area: 2 / 1;
     align-self: start;
-    padding: 0 0.6875rem var(--lq-space-8) 2.25rem;
+    padding: 0 0.6875rem var(--lq-space-8) var(--title-start);
   }
   .lq-table .asin {
     grid-area: 1 / 2 / 3;
@@ -208,7 +258,7 @@ main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
   }
   .lq-table .asin {
     grid-area: 3 / 1;
-    padding: 0 0.6875rem var(--lq-space-8) 2.25rem;
+    padding: 0 0.6875rem var(--lq-space-8) var(--title-start);
     text-align: start;
   }
 }

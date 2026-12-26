@@ -40,7 +40,7 @@ test("worker lifecycle and trust boundaries", async (t) => {
   let closes = 0;
   const book = { asin: "B000000001", title: "PRIVATE", author: "Writer" };
   const shelf = { kind: "library", books: [book], next: "" };
-  let importedPage: (request: PageRequest) => unknown = () => shelf;
+  let pickerPage: (request: PageRequest) => unknown = () => shelf;
   const ports: ReturnType<typeof makePort>[] = [];
   const clicked = event<() => void>();
   const runtime = {
@@ -59,8 +59,10 @@ test("worker lifecycle and trust boundaries", async (t) => {
       opens++;
     },
     getContexts: async () => (creates > closes ? [{}] : []),
-    async sendMessage(message: { importing: boolean; request: PageRequest }) {
-      if (message.importing) return { page: importedPage(message.request) };
+    async sendMessage(message: { mode: string; request: PageRequest }) {
+      if (message.mode === "picker")
+        return { page: pickerPage(message.request) };
+      if (message.mode === "import") return { page: shelf };
       return {
         page: {
           kind: "library",
@@ -105,7 +107,7 @@ test("worker lifecycle and trust boundaries", async (t) => {
     new Promise<unknown>((resolve) => {
       assert.equal(runtime.onMessage.fire(message, sender, resolve), true);
     });
-  const read = () => send({ action: "read", request, importing: true });
+  const read = () => send({ action: "read", request, mode: "picker" });
   const control = (command: unknown) => send({ action: "control", command });
   const status = { type: "status" };
   const saved = { selection: [book.asin], destination: "/fixture" };
@@ -167,11 +169,21 @@ test("worker lifecycle and trust boundaries", async (t) => {
     async () => {
       const calls: PageRequest[] = [];
       const last = { ...book, asin: "B000000002" };
-      importedPage = (request) => {
+      const firstBook = { ...book, coverId: "81TestABcLL" };
+      pickerPage = (request) => {
         calls.push(request);
         return request.token
-          ? { ...shelf, books: [last] }
-          : { ...shelf, books: [{ ...book, text: "quote" }], next: "cursor" };
+          ? {
+              ...shelf,
+              books: [{ ...last, coverId: "https://example.org/cover" }],
+            }
+          : {
+              ...shelf,
+              books: [
+                { ...firstBook, text: "quote", annotatedDay: "2026-12-24" },
+              ],
+              next: "cursor",
+            };
       };
       const first = send({
         action: "library",
@@ -184,14 +196,23 @@ test("worker lifecycle and trust boundaries", async (t) => {
       assert.deepEqual(calls, [request]);
       t.mock.timers.tick(1);
       for (const reply of await Promise.all([first, second]))
-        assert.deepEqual(reply, { books: [book, last] });
+        assert.deepEqual(reply, { books: [firstBook, last] });
       assert.deepEqual(calls, [request, { kind: "library", token: "cursor" }]);
 
-      importedPage = () => ({ ...shelf, next: null });
+      // Native requests always use the import parser regardless of any
+      // extra mode fields. No cover data leaves the worker for the helper.
+      ports[0].onMessage.fire({ seq: 10, request, mode: "picker" });
+      await flush();
+      assert.deepEqual(ports[0].replies.pop(), {
+        seq: 10,
+        reply: { page: shelf },
+      });
+
+      pickerPage = () => ({ ...shelf, next: null });
       const error = JSON.stringify(await send({ action: "library" }));
       assert.match(error, /end marker/);
       assert.doesNotMatch(error, /PRIVATE|cursor/);
-      importedPage = () => shelf;
+      pickerPage = () => shelf;
       assert.deepEqual(await send({ action: "library" }), { books: [book] });
     },
   );

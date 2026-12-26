@@ -8,9 +8,9 @@ Choose books in Chrome, then sync from Chrome, Terminal or Raycast.
 
 ## Choose books in Chrome
 
-After [setup](#set-up-on-macos), click **cptr Kindle** in Chrome. Opening
-the picker loads titles, authors and ASINs from your notebook. It doesn't
-start an import.
+After [setup](#set-up-on-macos), click the monochrome open book icon for
+**cptr Kindle** in Chrome. The picker shows titles, authors, ASINs and
+available cover thumbnails. Opening it doesn't start an import.
 
 **All books** is the default and includes future additions. To sync a
 fixed list instead, click **Choose books**.
@@ -146,9 +146,15 @@ The [Manifest V3 extension](manifest.json) requests three kinds of access.
 
 | Access | Purpose |
 | --- | --- |
-| `https://read.amazon.com/*` | Fetch Kindle Notebook pages. The worker and content security policy restrict requests to `/notebook`. |
-| `offscreen` | Parse HTML locally without running Amazon's scripts. |
+| `https://read.amazon.com/*` | Fetch Kindle Notebook pages. The worker and content security policy restrict notebook requests to `/notebook`. |
+| `offscreen` | Parse HTML locally with images blocked and without running Amazon's scripts. |
 | `nativeMessaging` | Connect to the local helper registered for this unpacked extension's ID. |
+
+Only the picker loads cover thumbnails, as rows approach the visible
+area. Amazon receives image requests under
+`https://m.media-amazon.com/images/I/` without a referrer. This needs no
+extra notebook requests. If a cover is missing or fails to load, the
+picker shows a local placeholder. cptr never saves covers to the archive.
 
 Chrome starts the [native messaging host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
 It accepts one importer at a time on a local Unix socket at

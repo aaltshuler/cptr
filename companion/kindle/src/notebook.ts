@@ -1,4 +1,6 @@
 // Parse Amazon's markup in an inert document. Never render response HTML.
+import { parseCoverId } from "./covers.js";
+
 export type PageRequest =
   | { kind: "library"; token?: string }
   | { kind: "book"; asin: string; token?: string; limit?: string };
@@ -25,6 +27,9 @@ export type ImportBook = {
   author: string;
   annotatedDay?: string;
 };
+export type PickerBook = Pick<ImportBook, "asin" | "title" | "author"> & {
+  coverId?: string;
+};
 export type ImportRow = {
   id: string;
   text: string;
@@ -35,8 +40,9 @@ export type ImportRow = {
 };
 
 // A missing field is distinct from an explicit empty end marker.
+type ShelfPage<B> = { kind: "library"; books: B[]; next: string | null };
 type NotebookPage<B, R> =
-  | { kind: "library"; books: B[]; next: string | null }
+  | ShelfPage<B>
   | {
       kind: "book";
       rows: R[];
@@ -48,7 +54,8 @@ type NotebookPage<B, R> =
 
 export type Page = NotebookPage<Book, Row>;
 export type ImportPage = NotebookPage<ImportBook, ImportRow>;
-type ParsedBook = ImportBook & { date: Book["date"] };
+export type PickerPage = ShelfPage<PickerBook>;
+type ParsedBook = ImportBook & { date: Book["date"]; coverId?: string };
 type ParsedPage = NotebookPage<ParsedBook, ImportRow>;
 
 export type Reply = { page: Page } | { error: string };
@@ -213,7 +220,19 @@ function structure(doc: Document): string {
   return `${doc.body.children.length} elements, ${count("input")} inputs, ${count(".kp-notebook-library-next-page-start")} list cursors, ${count(".a-row.a-spacing-base")} rows, ${doc.body.textContent?.trim() ? "text" : "no text"}.`;
 }
 
-function library(doc: Document, continuation: boolean): ParsedPage {
+function shelfCover(entry: Element): string | undefined {
+  for (const image of entry.querySelectorAll("img[src]")) {
+    // Never resolve a relative path against a notebook-provided base URL.
+    const id = parseCoverId(image.getAttribute("src"));
+    if (id) return id;
+  }
+}
+
+function library(
+  doc: Document,
+  continuation: boolean,
+  includeCovers = false,
+): ShelfPage<ParsedBook> {
   const books = Array.from(
     doc.querySelectorAll(".kp-notebook-library-each-book"),
     (entry): ParsedBook => {
@@ -239,6 +258,7 @@ function library(doc: Document, continuation: boolean): ParsedPage {
         author: author ? fieldText(author).replace(/^By:\s*/i, "") : "",
         date: dateKind(date),
         annotatedDay: dates.length === 1 ? annotatedDay(date) : undefined,
+        coverId: includeCovers ? shelfCover(entry) : undefined,
       };
     },
   );
@@ -367,7 +387,7 @@ function annotations(
   };
 }
 
-function parseNotebook(doc: Document, request: PageRequest): ParsedPage {
+function checkAccess(doc: Document) {
   if (
     doc.querySelector(
       '#captchacharacters, form[action*="validateCaptcha"], iframe[src*="captcha"]',
@@ -388,9 +408,32 @@ function parseNotebook(doc: Document, request: PageRequest): ParsedPage {
       "Signed out. Sign in at the notebook, then try again.",
     );
   }
+}
+
+function parseNotebook(doc: Document, request: PageRequest): ParsedPage {
+  checkAccess(doc);
   return request.kind === "library"
     ? library(doc, !!request.token)
     : annotations(doc, request.asin, !!request.token);
+}
+
+// Only an explicit shelf read for the picker can include cover identifiers.
+export function parsePickerPage(
+  doc: Document,
+  request: PageRequest,
+): PickerPage {
+  if (request.kind !== "library") throw new ProbeError("Expected a book list.");
+  checkAccess(doc);
+  const page = library(doc, !!request.token, true);
+  return {
+    ...page,
+    books: page.books.map(({ asin, title, author, coverId }) => ({
+      asin,
+      title,
+      author,
+      ...(coverId ? { coverId } : {}),
+    })),
+  };
 }
 
 // The probe reports only field presence and opaque keys for pagination

@@ -1,4 +1,5 @@
-import type { ImportBook } from "./notebook.js";
+import { coverUrl } from "./covers.js";
+import type { PickerBook } from "./notebook.js";
 import { isControlResult, type Control, type Selection } from "./selection.js";
 
 type Row = {
@@ -17,7 +18,30 @@ function normalize(input: string) {
     .trim();
 }
 
-function bookRow({ asin, title, author }: ImportBook): Row {
+function cover(id?: string) {
+  const slot = document.createElement("span");
+  slot.className = "cover";
+  slot.setAttribute("aria-hidden", "true");
+  const url = coverUrl(id);
+  if (!url) return slot;
+
+  const image = document.createElement("img");
+  image.alt = "";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.referrerPolicy = "no-referrer";
+  image.draggable = false;
+  image.onerror = () => image.remove();
+  image.onload = () => {
+    if (image.naturalWidth <= 1 || image.naturalHeight <= 1) image.remove();
+    else image.className = "loaded";
+  };
+  image.src = url;
+  slot.append(image);
+  return slot;
+}
+
+function bookRow({ asin, title, author, coverId }: PickerBook): Row {
   const element = document.createElement("tr");
   element.className = "book";
   const heading = document.createElement("th");
@@ -29,7 +53,7 @@ function bookRow({ asin, title, author }: ImportBook): Row {
   checkbox.value = asin;
   const name = document.createElement("span");
   name.textContent = title || asin;
-  label.append(checkbox, name);
+  label.append(checkbox, cover(coverId), name);
   heading.append(label);
   const by = document.createElement("td");
   by.className = "author";
