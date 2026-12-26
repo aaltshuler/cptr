@@ -25,6 +25,7 @@ is relative to that root.
 │       └── page.pdf             # re-fetched webpages: full-page render
 └── processed/
     ├── <topic>-capture.md       # thematic digest files (the output of this skill)
+    ├── kindle/                  # book Markdown imported directly by cptr kindle
     └── papers/
         └── <slug>.md            # full text of captured PDFs, extracted with anydoc
 ```
@@ -37,6 +38,10 @@ came from) — treat a group as one item. Selections made via Raycast may lack
 trailing context; the paired webpage capture has the full text.
 
 ## Workflow
+
+The optional Kindle importer maintains `processed/kindle/*.md` directly.
+Leave those files and their hidden identity comments intact when organizing
+dated captures. They are already processed.
 
 ### 1. Find unprocessed captures
 

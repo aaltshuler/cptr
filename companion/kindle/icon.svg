@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="cptr Kindle">
+  <defs>
+    <linearGradient id="slate" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#465070"/>
+      <stop offset="1" stop-color="#13162b"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#slate)"/>
+  <path fill="#fff" d="M20 36q0-4 4-4 20 0 36 10v60q-15-10-36-10-4 0-4-4zM108 36q0-4-4-4-20 0-36 10v60q15-10 36-10 4 0 4-4z"/>
+  <path fill="#ffb938" d="M80 32q8-3 16-4v42l-8-6-8 6z"/>
+</svg>

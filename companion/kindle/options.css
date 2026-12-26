@@ -1,0 +1,276 @@
+:root {
+  color-scheme: light dark;
+  --ink: #191e33;
+  --muted: #565e75;
+  --line: #dadde6;
+  --surface: white;
+  --accent: #303e78;
+  --error: #a33621;
+  --ok: #197457;
+  --code: #edeff6;
+  font:
+    15px/1.55 system-ui,
+    sans-serif;
+  background: #f7f8fc;
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f2f3fb;
+    --muted: #b7bdd1;
+    --line: #40465e;
+    --surface: #22273a;
+    --accent: #bbcaff;
+    --error: #ffad9e;
+    --ok: #73d7b1;
+    --code: #30364a;
+    background: #171b2a;
+  }
+}
+body {
+  font: inherit;
+  max-width: 740px;
+  margin: auto;
+  padding: 0 24px 40px;
+}
+header,
+.brand,
+.actions,
+label,
+.connection,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header,
+.connection,
+footer {
+  justify-content: space-between;
+}
+header {
+  padding: 28px 0;
+}
+.brand {
+  font-weight: 660;
+  font-size: 20px;
+  letter-spacing: -0.6px;
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 570;
+}
+a:hover {
+  text-decoration: underline;
+}
+.connection {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 20px;
+  font-size: 14px;
+}
+#connection::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  background: #e6a028;
+  border-radius: 50%;
+  margin-right: 9px;
+}
+#connection[data-ready]::before {
+  background: var(--ok);
+}
+#help {
+  margin-top: 10px;
+}
+h1,
+h2 {
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+h1 {
+  font-size: 32px;
+  margin: 34px 0 10px;
+}
+h2 {
+  font-size: 21px;
+  margin: 0 0 8px;
+}
+p,
+footer,
+dt,
+label {
+  color: var(--muted);
+}
+p {
+  margin: 0;
+}
+p strong {
+  color: var(--ink);
+  font-weight: 570;
+}
+code {
+  font:
+    0.925em/1.5 ui-monospace,
+    monospace;
+  color: var(--ink);
+  background: var(--code);
+  padding: 2px 4px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.commands,
+.diagnostics {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.commands {
+  margin: 20px 0 16px;
+}
+.commands div {
+  display: grid;
+  grid-template-columns: 98px 1fr auto;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 18px;
+  gap: 8px;
+}
+.commands div + div {
+  border-top: 1px solid var(--line);
+}
+.commands span,
+.report,
+footer,
+label,
+.metrics,
+dl {
+  font-size: 14px;
+}
+.commands span {
+  color: var(--muted);
+}
+.commands code {
+  background: none;
+  padding: 0;
+}
+.diagnostics {
+  margin: 28px 0 18px;
+  padding: 24px;
+}
+.actions {
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+label,
+#copy {
+  margin-left: auto;
+}
+button,
+input {
+  font:
+    550 14px/1.4 system-ui,
+    sans-serif;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  padding: 8px 13px;
+}
+button {
+  cursor: pointer;
+}
+button:hover:enabled {
+  border-color: var(--accent);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.primary {
+  background: var(--accent);
+  color: var(--surface);
+  border-color: var(--accent);
+}
+.primary:hover:enabled {
+  filter: brightness(1.1);
+}
+input {
+  width: 90px;
+  font-weight: 400;
+  padding: 8px;
+}
+#status:not(:empty) {
+  margin-top: 16px;
+}
+#status[data-error] {
+  color: var(--error);
+}
+.metrics,
+dl {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+.metrics {
+  grid-template-columns: repeat(4, 1fr);
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+  padding: 16px 0;
+  color: var(--muted);
+}
+output {
+  display: block;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--ink);
+}
+summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+dl {
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+}
+dd {
+  margin: 0;
+  text-align: right;
+}
+@media (max-width: 640px) {
+  body {
+    padding: 0 16px 24px;
+  }
+  header,
+  footer {
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: 28px;
+  }
+  .commands div {
+    grid-template-columns: 1fr auto;
+    padding: 12px;
+  }
+  .commands span {
+    grid-column: 1/-1;
+  }
+  .diagnostics {
+    padding: 16px;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  label,
+  #copy {
+    margin-left: 0;
+  }
+  dl {
+    grid-template-columns: 1fr;
+  }
+  dd {
+    text-align: left;
+    margin-bottom: 6px;
+  }
+}

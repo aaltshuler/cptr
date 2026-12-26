@@ -14,11 +14,27 @@ whatever was built last. To build without installing, give it a folder:
 `npx ray build -e dist -o /tmp/cptr-build`. CI runs the tests, the three
 checks above and the build.
 
+The [Kindle companion](companion/kindle/README.md) has a Chrome extension
+and a Node CLI. CI runs `npm ci && npm run verify` from
+`companion/kindle/` using synthetic pages and temporary folders. This
+builds the browser package and CLI, type-checks the tests and checks the
+shipped permissions, content security policy, PNG sizes and asset list.
+Run `npm test` there for only the TypeScript tests. Only `npm run setup`
+installs the CLI and registers the native helper.
+
+Keep the version in the companion's manifest and package in sync. Edit
+`icon.svg` for icon changes and reload the unpacked `dist/` after
+rebuilding. The browser package ships no npm dependencies. The test DOM
+uses a pinned `htmlparser2` override under `linkedom` to avoid the
+vulnerable transitive `domutils` version. Recheck it when updating the
+test dependencies.
+
 ## Layout
 
 ```
 src/capture-*.ts          six no-view commands, one per kind
 src/reprocess-captures.ts no-view command over the whole archive
+src/kindle.ts             imports Kindle highlights via the companion CLI
 src/search-captures.tsx   view commands
 src/recent-captures.tsx
 src/lib/
