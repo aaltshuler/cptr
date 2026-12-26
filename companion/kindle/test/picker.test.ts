@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
-import type { PickerBook } from "../src/notebook.js";
+import type { PageRequest, PickerBook, Reply } from "../src/notebook.js";
 import { initPicker } from "../src/picker.js";
 import {
   isControl,
@@ -43,11 +43,25 @@ function page(t: TestContext, selection: Selection) {
     field.oninput!.call(field, {} as InputEvent);
   };
   const sent: Control[] = [];
+  const storage = new Map<string, string>();
+  const reads: string[] = [];
   const host = {
     shelf: { books: shelf } as { books: PickerBook[] } | { error: string },
     result: { selection, destination } as ControlResult,
-    async sendMessage(message: { action: string; command: Control }) {
+    read: (asin: string): Reply | Promise<Reply> => {
+      throw new Error("Unexpected annotation read for " + asin);
+    },
+    async sendMessage(message: {
+      action: string;
+      command: Control;
+      request: PageRequest;
+    }) {
       if (message.action === "library") return host.shelf;
+      if (message.action === "read") {
+        assert.equal(message.request.kind, "book");
+        reads.push(message.request.asin);
+        return host.read(message.request.asin);
+      }
       assert.equal(message.action, "control");
       assert.ok(isControl(message.command));
       sent.push(message.command);
@@ -60,6 +74,10 @@ function page(t: TestContext, selection: Selection) {
   for (const [key, value] of Object.entries({
     document,
     chrome: { runtime: host },
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
   })) {
     const before = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
@@ -68,8 +86,129 @@ function page(t: TestContext, selection: Selection) {
       else Reflect.deleteProperty(globalThis, key);
     });
   }
-  return { get, button, click, check, choose, filter, sent, host };
+  return { get, button, click, check, choose, filter, sent, host, reads };
 }
+
+function counted(n: number): Reply {
+  return {
+    page: {
+      kind: "book",
+      next: "",
+      limit: "",
+      limitWarning: false,
+      expected: n,
+      rows: Array.from({ length: n }, () => ({
+        id: "",
+        highlight: true,
+        note: false,
+        location: false,
+        page: false,
+        color: false,
+      })),
+    },
+  };
+}
+
+test("sorting is numeric and stable, keeps unknowns last and preserves filtered drafts", async (t) => {
+  const { get, host, click, choose, filter, check, sent, reads } = page(t, []);
+  const books = [
+    ...shelf,
+    { asin: "B000000004", title: "Fourth", author: "A" },
+    { asin: "B000000005", title: "Fifth", author: "B" },
+  ].map((book) => ({ ...book, annotationDays: ["2026-01-20"] }));
+  const ids = books.map((book) => book.asin);
+  const order = () =>
+    [...get("bookList").querySelectorAll("input")].map((box) =>
+      ids.indexOf(box.value),
+    );
+  const counts = () =>
+    [...get("bookList").querySelectorAll(".highlights")].map(
+      (cell) => cell.textContent,
+    );
+  host.shelf = { books };
+  const values = [2, 10, 2, 0, 8];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => (now += 500));
+  host.read = (asin) => counted(values[ids.indexOf(asin)]);
+  await initPicker();
+  assert.deepEqual(reads, []);
+  choose(2);
+  filter("odd");
+  await click("countBooks");
+  assert.deepEqual(reads, [ids[0], ids[2]]);
+  for (const i of [1, 3]) {
+    filter(ids[i]);
+    await click("countBooks");
+  }
+  filter("");
+  const heading = get("highlightHeading");
+  assert.equal(heading.getAttribute("aria-sort"), "none");
+  await click("sortHighlights");
+  assert.equal(heading.getAttribute("aria-sort"), "descending");
+  assert.deepEqual(counts(), ["10", "2", "2", "0", "—"]);
+  assert.deepEqual(order(), [1, 0, 2, 3, 4]);
+  await click("sortHighlights");
+  assert.equal(heading.getAttribute("aria-sort"), "ascending");
+  assert.deepEqual(order(), [3, 0, 2, 1, 4]);
+  await click("refresh");
+  assert.deepEqual(counts(), ["0", "2", "2", "10", "—"]);
+  await click("countBooks");
+  assert.deepEqual(reads, [ids[0], ids[2], ids[1], ids[3], ids[4]]);
+  assert.deepEqual(order(), [3, 0, 2, 4, 1]);
+  assert.ok(check(2).checked);
+  assert.equal(get("countBooks").textContent, "Recount highlights");
+  filter("odd");
+  await click("sortHighlights");
+  assert.deepEqual(order(), [0, 1, 2, 3, 4]);
+  assert.equal(get("matchCount").textContent, "2 books shown");
+  assert.deepEqual(sent, [{ type: "status" }]);
+  await click("save");
+  assert.deepEqual(sent.at(-1), { type: "save", selection: [ids[2]] });
+});
+
+test("counting fixes its scope on click and keeps completed books on stop or failure", async (t) => {
+  const { get, host, button, click, filter, reads, sent } = page(t, null);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => (now += 500));
+  host.read = async (asin) => {
+    if (asin === shelf[0].asin) filter("mixed");
+    else await click("countBooks");
+    return counted(3);
+  };
+  await initPicker();
+  filter("odd");
+  const scan = click("countBooks");
+  assert.equal(get("countBooks").textContent, "Stop counting");
+  for (const id of ["refresh", "preview", "sync", "sample", "full"])
+    assert.ok(button(id).disabled);
+  await scan;
+  assert.deepEqual(reads, [shelf[0].asin, shelf[2].asin]);
+  assert.match(get("countStatus").textContent!, /Stopped.*1 of 2/);
+  assert.ok(!button("sync").disabled);
+  assert.equal(get("matchCount").textContent, "1 book shown");
+  filter("");
+  host.read = () => ({ error: "Amazon rate limit" });
+  await click("countBooks");
+  assert.match(get("countStatus").textContent!, /rate limit/);
+  assert.ok(get("countStatus").hasAttribute("data-error"));
+  assert.deepEqual(
+    [...get("bookList").querySelectorAll(".highlights")].map(
+      (n) => n.textContent,
+    ),
+    ["3", "—", "—"],
+  );
+  assert.equal(reads.length, 3);
+  host.read = () => counted(1);
+  await click("countBooks");
+  assert.deepEqual(reads.slice(3), [shelf[1].asin, shelf[2].asin]);
+  assert.equal(get("countStatus").textContent, "");
+  assert.equal(get("countBooks").textContent, "Recount highlights");
+  filter("mixed");
+  host.read = () => counted(0);
+  await click("countBooks");
+  assert.equal(get("highlights-" + shelf[1].asin).textContent, "0");
+  assert.deepEqual(sent, [{ type: "status" }]);
+});
 
 test("covers load lazily, keep the title accessible and fall back in place", async (t) => {
   const { get, host, filter, choose, click, sent } = page(t, null);
@@ -201,7 +340,7 @@ test("the library keeps accessible title, author and edition columns through a s
     [...scroll.querySelectorAll("thead th")].map((cell) =>
       cell.textContent?.trim(),
     ),
-    ["Title", "Author", "ASIN"],
+    ["Title", "Author", "ASIN", "Highlights"],
   );
   const rows = get("bookList").querySelectorAll("tr");
   for (const [i, book] of shelf.entries()) {
@@ -211,7 +350,7 @@ test("the library keeps accessible title, author and edition columns through a s
     const refs = check(i).getAttribute("aria-describedby")!.split(" ");
     assert.deepEqual(
       refs.map((id) => get(id).textContent),
-      [book.author, book.asin],
+      [book.author, book.asin, "—"],
     );
   }
   scroll.scrollTop = 125;

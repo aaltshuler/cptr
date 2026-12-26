@@ -1,5 +1,6 @@
 import { coverUrl } from "./covers.js";
-import type { PickerBook } from "./notebook.js";
+import { cachedCount, countReader } from "./counts.js";
+import { ProbeError, type PickerBook } from "./notebook.js";
 import { isControlResult, type Control, type Selection } from "./selection.js";
 
 type Row = {
@@ -7,7 +8,26 @@ type Row = {
   search: string;
   element: HTMLTableRowElement;
   checkbox: HTMLInputElement;
+  annotationDays?: string[];
+  highlights: HTMLTableCellElement;
+  count?: number;
 };
+
+function showCount(row: Row, count?: number) {
+  row.count = count;
+  const cell = row.highlights;
+  cell.textContent = count === undefined ? "—" : count.toLocaleString();
+  cell.toggleAttribute("data-unknown", count === undefined);
+  cell.title =
+    count === undefined
+      ? "Choose Count highlights to check this book."
+      : count.toLocaleString() +
+        (count === 1 ? " readable highlight" : " readable highlights");
+  cell.setAttribute(
+    "aria-label",
+    count === undefined ? "Highlights not counted" : cell.title,
+  );
+}
 
 function normalize(input: string) {
   return input
@@ -41,7 +61,13 @@ function cover(id?: string) {
   return slot;
 }
 
-function bookRow({ asin, title, author, coverId }: PickerBook): Row {
+function bookRow({
+  asin,
+  title,
+  author,
+  coverId,
+  annotationDays,
+}: PickerBook): Row {
   const element = document.createElement("tr");
   element.className = "book";
   const heading = document.createElement("th");
@@ -63,14 +89,24 @@ function bookRow({ asin, title, author, coverId }: PickerBook): Row {
   edition.className = "asin lq-meta lq-numeric";
   edition.id = "edition-" + asin;
   edition.textContent = asin;
-  checkbox.setAttribute("aria-describedby", by.id + " " + edition.id);
-  element.append(heading, by, edition);
-  return {
+  const highlights = document.createElement("td");
+  highlights.id = "highlights-" + asin;
+  highlights.className = "highlights lq-meta lq-numeric";
+  checkbox.setAttribute(
+    "aria-describedby",
+    [by.id, edition.id, highlights.id].join(" "),
+  );
+  element.append(heading, by, edition, highlights);
+  const row = {
     asin,
     search: normalize([title, author, asin].join(" ")),
     element,
     checkbox,
+    annotationDays,
+    highlights,
   };
+  showCount(row, cachedCount(row));
+  return row;
 }
 
 export function initPicker() {
@@ -80,6 +116,8 @@ export function initPicker() {
   const fullSync = el("fullSync") as HTMLInputElement;
   let rows: Row[] = [];
   let shown: Row[] = [];
+  let order: "none" | "descending" | "ascending" = "none";
+  let counting: AbortController | undefined;
   let unavailable: string[] = [];
   let loaded = false;
   let loading = false;
@@ -91,6 +129,111 @@ export function initPicker() {
   let all = false;
   let selectedOnly = false;
   const chosen = new Set<string>();
+
+  // Keep the source order for restoring the shelf and breaking numeric ties.
+  function orderBooks(changed?: Row) {
+    if (changed && order === "none") return;
+    const list = el("bookList");
+    const sorted =
+      order === "none"
+        ? rows
+        : [...rows].sort((a, b) => {
+            if (a.count === undefined) return b.count === undefined ? 0 : 1;
+            if (b.count === undefined) return -1;
+            return order === "descending"
+              ? b.count - a.count
+              : a.count - b.count;
+          });
+    if (changed) {
+      // Only move the book just counted. Leave other checkboxes and covers in place.
+      const next = sorted[sorted.indexOf(changed) + 1]?.element ?? null;
+      if (next === changed.element.nextElementSibling) return;
+      const focused = document.activeElement === changed.checkbox;
+      list.insertBefore(changed.element, next);
+      if (focused) changed.checkbox.focus({ preventScroll: true });
+    } else {
+      list.replaceChildren(...sorted.map((row) => row.element));
+      el("shelfScroll").scrollTop = 0;
+    }
+  }
+
+  button("sortHighlights").onclick = () => {
+    order =
+      order === "none"
+        ? "descending"
+        : order === "descending"
+          ? "ascending"
+          : "none";
+    orderBooks();
+    renderCountControls();
+  };
+
+  function renderCountControls() {
+    el("highlightHeading").setAttribute("aria-sort", order);
+    const sort = button("sortHighlights");
+    sort.disabled = !loaded || !rows.length;
+    sort.title =
+      order === "none"
+        ? "Most highlights first"
+        : order === "descending"
+          ? "Fewest highlights first"
+          : "Restore Kindle order";
+    const action = button("countBooks");
+    const missing = shown.some((row) => row.count === undefined);
+    action.disabled = counting
+      ? counting.signal.aborted
+      : running || !shown.length;
+    action.toggleAttribute("data-running", !!counting);
+    action.textContent = counting
+      ? "Stop counting"
+      : !shown.length || missing
+        ? "Count highlights"
+        : "Recount highlights";
+    action.title = counting
+      ? "Stop and keep completed counts"
+      : missing
+        ? "Read missing counts for the books shown, including unchecked books. This can take several minutes."
+        : "Read all shown books again, including unchecked books.";
+  }
+
+  button("countBooks").onclick = async () => {
+    if (counting) {
+      counting.abort();
+      renderCountControls();
+      return;
+    }
+    if (running || !shown.length) return;
+    const missing = shown.filter((row) => row.count === undefined);
+    const queue = missing.length ? missing : shown;
+    const status = el("countStatus");
+    status.removeAttribute("data-error");
+    counting = new AbortController();
+    const readCount = countReader(counting.signal);
+    button("sample").disabled = button("full").disabled = true;
+    render();
+    let completed = 0;
+    try {
+      for (const row of queue) {
+        status.textContent = `Counting highlights · ${completed + 1} of ${queue.length}`;
+        const count = await readCount(row);
+        showCount(row, count);
+        orderBooks(row);
+        completed++;
+      }
+      status.textContent = "";
+    } catch (error) {
+      status.toggleAttribute("data-error", !counting.signal.aborted);
+      status.textContent = counting.signal.aborted
+        ? `Stopped · ${completed} of ${queue.length} counted`
+        : error instanceof ProbeError
+          ? error.message
+          : "Count interrupted. Try again.";
+    } finally {
+      counting = undefined;
+      button("sample").disabled = button("full").disabled = false;
+      render();
+    }
+  };
 
   function dirty() {
     if (saved === undefined) return false;
@@ -146,7 +289,8 @@ export function initPicker() {
     button("selectedOnly").disabled = !loaded || all || saved === undefined;
     button("selectedOnly").setAttribute("aria-pressed", String(selectedOnly));
     filter.disabled = !loaded;
-    button("refresh").disabled = loading || running || pending;
+    button("refresh").disabled = loading || running || pending || !!counting;
+    renderCountControls();
     el("total").textContent = loaded ? String(rows.length) : "";
     el("matchCount").textContent = loaded
       ? shown.length + (shown.length === 1 ? " book" : " books") + " shown"
@@ -174,7 +318,7 @@ export function initPicker() {
     fullSync.disabled =
       button("preview").disabled =
       button("sync").disabled =
-        locked || changed || !count;
+        locked || changed || !count || !!counting;
     el("syncLabel").textContent = all ? "Sync all" : "Sync selected";
     el("scope").textContent =
       saved === undefined
@@ -230,6 +374,7 @@ export function initPicker() {
       }
       el("destination").textContent = result.destination;
       running = result.job?.state === "running";
+      if (running) counting?.abort();
       if (result.job && !keepDraft)
         notice(result.job.message, result.job.state === "failed");
       else if (command.type === "save") notice("Selection saved.");
@@ -257,7 +402,7 @@ export function initPicker() {
   }
 
   async function load() {
-    if (loading || running) return;
+    if (loading || running || counting) return;
     loading = true;
     loaded = false;
     const status = el("libraryStatus");
@@ -265,6 +410,7 @@ export function initPicker() {
     status.removeAttribute("data-error");
     status.textContent = "Reading your Kindle library…";
     rows = [];
+    el("countStatus").textContent = "";
     el("bookList").replaceChildren();
     el("shelfScroll").setAttribute("aria-busy", "true");
     render();
@@ -282,7 +428,7 @@ export function initPicker() {
           render();
         };
       }
-      el("bookList").replaceChildren(...rows.map((row) => row.element));
+      orderBooks();
       loaded = true;
     } catch (error) {
       status.textContent =

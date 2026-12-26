@@ -45,6 +45,32 @@ and skip those books during sync. If every saved ASIN is unavailable,
 stop without writing. **Remove unavailable books** edits the draft.
 Saving it drops those IDs. Deselecting a book never removes its files.
 
+### Highlight counts
+
+The library supplies no per-book totals. Show a dash for an unknown count
+and `0` for a verified zero. Clicking **Highlights** cycles through highest
+first, lowest first and original library order. Sort unknowns last in
+both directions.
+
+**Count highlights** queues all books with unknown counts in the filtered
+list at click time, including unchecked books. Later filter changes leave
+the queue intact. When all shown books have counts, **Recount highlights**
+reads all of them again to catch same-day edits. Run the scan in the
+picker tab. **Stop counting** preserves completed results. The scan never
+changes the selection or writes Markdown or the sync index.
+
+Read all annotation pages for each queued ASIN. Count rows with readable
+highlight text, excluding notes without a passage and suppressed text.
+A publisher warning alone permits a count. Never report a partial count
+for an incomplete book or one whose reported total differs.
+
+Cache completed counts in the extension's `localStorage`, keyed by ASIN.
+Store only the sorted set of validated annotation dates, count and check
+timestamp per entry. Reuse a count only when it is less than 30 days old
+and all occurrences of the ASIN supply the same set of valid dates as
+before. **Refresh library** rereads dates. Conflicting dates still prevent
+skipping an annotation read during sync.
+
 ### Terminal and Raycast
 
 ```sh
@@ -218,12 +244,14 @@ the tab does not cancel the job. Keep Chrome running.
    on a continuation. Reject blank HTML and unknown markup.
 3. Select books, then request [annotation pages](https://github.com/hadynz/obsidian-kindle-plugin/blob/2639ea1f8b9a8984d9d6814f255895c641529106/src/scraper/scrapeBookHighlights.ts#L20-L51)
    only for books requiring a read, using the ASIN, content limit state
-   and token. In each import or picker library load, serialize requests
-   and space their starts at least 400 ms apart. Count network and
-   parsing time toward that interval.
+   and token. In each import, picker library load or highlight count,
+   serialize requests and space their starts at least 400 ms apart.
+   Count network and parsing time toward that interval.
 4. Parse HTML in an offscreen document with an `img-src 'none'` policy
-   in effect before the parser loads. Send only ASINs, titles, authors and
-   optional cover image IDs to the picker. Keep the book list in memory. Return
+   in effect before the parser loads. Send only ASINs, titles, authors,
+   optional cover image IDs and valid annotation days in the picker
+   library response. Keep the book list in memory. Count highlights with
+   the same text-free annotation data used for diagnostics. Return
    passage text and notes only to the local importer for sync or preview.
    Diagnostic reports contain counts and status only and cover the
    sample or full notebook independently of the saved selection.
@@ -267,10 +295,16 @@ in CI. Keep personal notebook contents and identifiers out of fixtures.
    includes **1 from index**. Run `new --full --dry-run` and verify a
    fresh read with no changes to the Markdown or index.
 5. Preview the same selection in Raycast. Verify the destination matches
-   **Captures Folder**. Check the difference between **Select all** and
-   **Select shown** under a search filter. Use **Select none**, save and
-   confirm `new` stops while an explicit title preview still works. Restore
-   the original selection before finishing.
+   **Captures Folder**. Filter to a few uncounted books including an
+   unchecked book. Run **Count highlights**, change the filter and confirm
+   only the original matches were counted. Check the sort cycle and reload
+   to verify reuse for matching dates. Restore the filter and run
+   **Recount highlights**. Confirm the selection, Markdown and index
+   are unchanged.
+6. Compare **Select all** and **Select shown** under a search filter.
+   Use **Select none**, save and confirm `new` stops while an explicit
+   title preview still works. Restore the original selection before
+   finishing.
 
 ### Observations and limits
 

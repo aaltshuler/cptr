@@ -56,6 +56,7 @@ test("the library reports field coverage without returning titles or authors", (
         asin: book.asin,
         title: "Private title",
         author: "Private author",
+        annotatedDay: "2026-12-19",
         coverId: "81TestABcLL",
       },
       { asin: "B000000002", title: "Private second title", author: "" },
@@ -112,10 +113,11 @@ function shelfBook(...dates: string[]) {
   `);
   const page = parseImportPage(doc, library);
   assert.equal(page.kind, "library");
+  assert.deepEqual(parsePickerPage(doc, library).books, page.books);
   return page.books[0];
 }
 
-test("import normalizes explicit Kindle calendar days independently of local time", () => {
+test("import and picker normalize Kindle calendar days independently of local time", () => {
   for (const [source, expected] of [
     ["Friday, December 25, 2026", "2026-12-25"],
     ["December 25, 2026", "2026-12-25"],

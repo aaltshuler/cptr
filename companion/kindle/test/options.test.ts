@@ -160,6 +160,11 @@ test("a diagnostic check renders and copies counts only, including on failure", 
     "https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg",
   );
   assert.doesNotMatch(document.body.textContent!, /Private quote/);
+  await click("countBooks");
+  assert.equal(requests, 2);
+  assert.equal(get("highlights-B001234567").textContent, "1");
+  assert.equal(get("countBooks").textContent, "Recount highlights");
+  assert.doesNotMatch(document.body.textContent!, /Private quote/);
   requests = 0;
   await click("sample");
   assert.equal(requests, 2);

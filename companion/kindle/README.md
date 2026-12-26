@@ -40,6 +40,26 @@ book disappears from the notebook, cptr skips it and remembers the choice.
 To forget it, click **Remove unavailable books**, then **Save selection**.
 If none of your choices are available, sync stops.
 
+### Count and sort highlights
+
+The Kindle book list has no highlight totals. A dash in **Highlights**
+means the count is unknown. Filter the list first to save time, then click
+**Count highlights**. Chrome checks every book showing a dash in the
+filtered list, including unchecked books. Changing the filter during the
+scan leaves that queue intact.
+
+Keep the picker tab open. Larger scans take longer because Chrome reads
+every annotation page for each queued book, spacing requests at least
+400 ms apart. **Stop counting** keeps completed counts. Counting leaves
+your selection, Markdown and sync index unchanged. Only readable highlights
+count. Notes without a passage and text withheld by the publisher are
+excluded.
+
+Click **Highlights** to cycle through highest first, lowest first and
+original order. Dashes sort last in both directions. **Refresh library**
+checks for changed annotation dates. When every book shown has a count,
+use **Recount highlights** to catch edits made on the same day.
+
 ## Import from Terminal or Raycast
 
 Use `new` to sync your saved selection. A title or ASIN overrides the
@@ -155,6 +175,12 @@ area. Amazon receives image requests under
 `https://m.media-amazon.com/images/I/` without a referrer. This needs no
 extra notebook requests. If a cover is missing or fails to load, the
 picker shows a local placeholder. cptr never saves covers to the archive.
+
+The picker caches counts separately in the extension's `localStorage`.
+Each entry contains only the ASIN, annotation dates, count and check time.
+Chrome reuses a count only if it is less than 30 days old and the book's
+annotation dates still match. When Kindle lists an edition twice, both
+dates must match. A missing or invalid date prevents reuse.
 
 Chrome starts the [native messaging host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
 It accepts one importer at a time on a local Unix socket at

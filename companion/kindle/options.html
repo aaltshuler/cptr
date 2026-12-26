@@ -68,6 +68,9 @@
               <i class="lq-icon" data-icon="filter" aria-hidden="true"></i>
               Selected only
             </button>
+            <button class="lq-button" id="countBooks" disabled>
+              Count highlights
+            </button>
             <button class="lq-button" id="refresh">
               <i class="lq-icon" data-icon="repeat" aria-hidden="true"></i>
               Refresh library
@@ -103,6 +106,7 @@
               Deselect shown
             </button>
           </div>
+          <span id="countStatus" class="lq-subtitle" role="status"></span>
           <span id="matchCount" class="lq-meta" role="status"></span>
         </div>
         <div id="shelfScroll" class="lq-surface">
@@ -112,6 +116,30 @@
                 <th scope="col">Title</th>
                 <th scope="col">Author</th>
                 <th scope="col" class="lq-numeric">ASIN</th>
+                <th
+                  scope="col"
+                  class="lq-numeric"
+                  id="highlightHeading"
+                  aria-sort="none"
+                >
+                  <button id="sortHighlights" disabled>
+                    Highlights
+                    <svg
+                      aria-hidden="true"
+                      width="12"
+                      height="16"
+                      viewBox="0 0 12 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M3 6l3-3 3 3" />
+                      <path d="M3 10l3 3 3-3" />
+                    </svg>
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody id="bookList"></tbody>

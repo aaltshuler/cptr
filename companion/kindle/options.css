@@ -103,6 +103,20 @@ main {
 #matchCount {
   margin-inline-start: auto;
 }
+#countStatus:empty {
+  display: none;
+}
+#countStatus {
+  margin-inline-start: var(--lq-space-8);
+  font-variant-numeric: tabular-nums;
+  color: var(--lq-muted);
+}
+#countStatus[data-error] {
+  color: var(--lq-red);
+}
+#countBooks[data-running] {
+  color: var(--lq-accent);
+}
 
 /* Keep the column labels in the same scroll container as the records. */
 #shelfScroll {
@@ -126,10 +140,39 @@ main {
   padding-inline-start: var(--title-start);
 }
 .lq-table thead th:nth-child(2) {
-  width: 25%;
+  width: 22%;
 }
-.lq-table thead th:last-child {
-  width: 7.25rem;
+.lq-table thead th:nth-child(3) {
+  width: 6.75rem;
+}
+#highlightHeading {
+  width: 7rem;
+}
+#sortHighlights {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lq-space-4);
+  white-space: nowrap;
+  text-transform: inherit;
+  min-height: 1.625rem;
+  border-radius: var(--lq-radius-sm);
+}
+#sortHighlights:hover {
+  color: var(--lq-ink);
+}
+#highlightHeading[aria-sort="descending"] path:first-child,
+#highlightHeading[aria-sort="ascending"] path:last-child {
+  visibility: hidden;
+}
+#highlightHeading:not([aria-sort="none"]) #sortHighlights {
+  color: var(--lq-accent);
+}
+.book .highlights {
+  color: var(--lq-ink);
+  font-size: var(--lq-button-size);
+}
+.highlights[data-unknown] {
+  color: var(--lq-dim);
 }
 .book {
   position: relative;
@@ -202,16 +245,23 @@ main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
   text-align: center;
   padding: var(--lq-space-40) var(--lq-space-12);
 }
-@container (max-width: 38rem) {
+@container (max-width: 44rem) {
   /* Put the author under the title instead of squeezing two prose columns. */
   .lq-table :is(thead, tbody) {
     display: block;
   }
   .lq-table tr:not([hidden]) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) 6.75rem 7rem;
     align-items: center;
     min-height: var(--lq-row-height);
+  }
+  .lq-table thead th {
+    display: flex;
+    align-items: center;
+  }
+  .lq-table thead .lq-numeric {
+    justify-content: end;
   }
   .lq-table thead th:nth-child(2) {
     display: none;
@@ -244,13 +294,19 @@ main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
   .lq-table .asin {
     grid-area: 1 / 2 / 3;
   }
+  .lq-table .highlights {
+    grid-area: 1 / 3 / 3;
+  }
   .lq-table tbody tr:hover {
     background: var(--lq-hover);
     border-radius: var(--lq-radius);
   }
 }
-@container (max-width: 25rem) {
-  .lq-table thead {
+@container (max-width: 33rem) {
+  .lq-table tr:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr) 7rem;
+  }
+  .lq-table thead th:nth-child(3) {
     display: none;
   }
   .lq-table .author {
@@ -260,6 +316,9 @@ main:has(#chooseBooks[aria-pressed="true"]) .book .lq-check {
     grid-area: 3 / 1;
     padding: 0 0.6875rem var(--lq-space-8) var(--title-start);
     text-align: start;
+  }
+  .lq-table .highlights {
+    grid-area: 1 / 2 / 4;
   }
 }
 

@@ -51,6 +51,7 @@ function setRunning(active: boolean) {
     control.disabled = active;
   }
   button("stop").hidden = !active;
+  button("countBooks").hidden = active;
 }
 
 async function run(scope: Scope) {

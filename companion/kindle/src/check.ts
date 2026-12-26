@@ -43,6 +43,7 @@ export type Report = ReturnType<typeof blankReport>;
 async function readBook(read: Read, asin: string) {
   const rows: Row[] = [];
   const ids = new Set<string>();
+  let highlights = 0;
   let expected: number | null = null;
   let pageCount = 0;
   let warning = false;
@@ -63,10 +64,23 @@ async function readBook(read: Read, asin: string) {
       if (row.id && ids.has(row.id))
         throw new ProbeError("Duplicate annotation id. Book incomplete.");
       if (row.id) ids.add(row.id);
+      if (row.highlight) highlights++;
       rows.push(row);
     }
   }
-  return { rows, ids, expected, pageCount, warning, missingEnd };
+  return { rows, ids, highlights, expected, pageCount, warning, missingEnd };
+}
+
+export async function countHighlights(
+  read: Read,
+  asin: string,
+): Promise<number> {
+  const { rows, highlights, expected, missingEnd } = await readBook(read, asin);
+  if (expected === null && (missingEnd || !rows.length))
+    throw new ProbeError("Cannot verify the end of this book.");
+  if (expected !== null && expected !== highlights)
+    throw new ProbeError("Kindle highlight total differs. Count incomplete.");
+  return highlights;
 }
 
 export async function check(
@@ -118,15 +132,14 @@ export async function check(
       : [...all.slice(0, 4), all[all.length - 1]];
   report.selected = selected.length;
   for (const asin of selected) {
-    const { rows, ids, expected, pageCount, warning, missingEnd } =
+    const { rows, ids, highlights, expected, pageCount, warning, missingEnd } =
       await readBook(read, asin);
-    const n = rows.filter((row) => row.highlight).length;
     if (expected !== null) {
       report.countsChecked++;
-      if (expected !== n) report.mismatches++;
+      if (expected !== highlights) report.mismatches++;
     } else if (missingEnd) report.unverifiedBookEnds++;
     report.rows += rows.length;
-    report.highlights += n;
+    report.highlights += highlights;
     report.notes += rows.filter((row) => row.note).length;
     report.locations += rows.filter((row) => row.location).length;
     report.colors += rows.filter((row) => row.color).length;

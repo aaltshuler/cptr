@@ -29,6 +29,7 @@ export type ImportBook = {
 };
 export type PickerBook = Pick<ImportBook, "asin" | "title" | "author"> & {
   coverId?: string;
+  annotationDays?: string[];
 };
 export type ImportRow = {
   id: string;
@@ -54,7 +55,7 @@ type NotebookPage<B, R> =
 
 export type Page = NotebookPage<Book, Row>;
 export type ImportPage = NotebookPage<ImportBook, ImportRow>;
-export type PickerPage = ShelfPage<PickerBook>;
+export type PickerPage = ShelfPage<ImportBook & { coverId?: string }>;
 type ParsedBook = ImportBook & { date: Book["date"]; coverId?: string };
 type ParsedPage = NotebookPage<ParsedBook, ImportRow>;
 
@@ -427,10 +428,11 @@ export function parsePickerPage(
   const page = library(doc, !!request.token, true);
   return {
     ...page,
-    books: page.books.map(({ asin, title, author, coverId }) => ({
+    books: page.books.map(({ asin, title, author, annotatedDay, coverId }) => ({
       asin,
       title,
       author,
+      ...(annotatedDay ? { annotatedDay } : {}),
       ...(coverId ? { coverId } : {}),
     })),
   };

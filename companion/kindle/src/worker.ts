@@ -1,4 +1,5 @@
 import {
+  isAnnotatedDay,
   notebookURL,
   ProbeError,
   type PickerBook,
@@ -135,6 +136,12 @@ let listing: Promise<{ books: PickerBook[] } | { error: string }> | undefined;
 function listBooks() {
   if (listing) return listing;
   const pace = requestPacer();
+  // One ASIN can appear on multiple pages with different annotation dates.
+  // Compare the full set for display counts. Sync still requires one unambiguous day.
+  const metadata = new Map<
+    string,
+    { days: Set<string> | null; coverId?: string }
+  >();
   listing = library(async (request) => {
     if (request.kind !== "library")
       throw new ProbeError("Expected a book list.");
@@ -146,21 +153,34 @@ function listBooks() {
     return {
       kind: "library",
       next: page.next,
-      books: page.books.map((book): PickerBook => {
+      books: page.books.map((book) => {
         const { asin, title, author } = book;
         if (typeof title !== "string" || typeof author !== "string")
           throw new ProbeError("Expected Kindle book metadata.");
+        const annotatedDay =
+          "annotatedDay" in book ? book.annotatedDay : undefined;
         const coverId = "coverId" in book ? book.coverId : undefined;
+        if (!metadata.has(asin)) metadata.set(asin, { days: new Set() });
+        const entry = metadata.get(asin)!;
+        if (isAnnotatedDay(annotatedDay)) entry.days?.add(annotatedDay);
+        else entry.days = null;
+        if (isCoverId(coverId)) entry.coverId ??= coverId;
+        return { asin, title, author };
+      }),
+    };
+  })
+    .then((books) => ({
+      books: books.map(({ asin, title, author }): PickerBook => {
+        const { days, coverId } = metadata.get(asin)!;
         return {
           asin,
           title,
           author,
-          ...(isCoverId(coverId) ? { coverId } : {}),
+          ...(days ? { annotationDays: [...days].sort() } : {}),
+          ...(coverId ? { coverId } : {}),
         };
       }),
-    };
-  })
-    .then((books) => ({ books }))
+    }))
     .catch((error: unknown) => ({
       error:
         error instanceof ProbeError

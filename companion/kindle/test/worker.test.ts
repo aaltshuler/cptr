@@ -169,19 +169,35 @@ test("worker lifecycle and trust boundaries", async (t) => {
     async () => {
       const calls: PageRequest[] = [];
       const last = { ...book, asin: "B000000002" };
-      const firstBook = { ...book, coverId: "81TestABcLL" };
+      const firstBook = {
+        ...book,
+        annotatedDay: "2026-12-24",
+        coverId: "81TestABcLL",
+      };
+      const overlap = { ...book, asin: "B000000003", coverId: "71TestDEFLL" };
+      const before = Object.freeze({
+        ...overlap,
+        annotatedDay: "2026-12-24",
+        note: "private note",
+      });
+      const after = Object.freeze({ ...overlap, annotatedDay: "2026-12-23" });
       pickerPage = (request) => {
         calls.push(request);
         return request.token
           ? {
               ...shelf,
-              books: [{ ...last, coverId: "https://example.org/cover" }],
+              books: [
+                after,
+                {
+                  ...last,
+                  annotatedDay: "2026-02-29",
+                  coverId: "https://example.org/cover",
+                },
+              ],
             }
           : {
               ...shelf,
-              books: [
-                { ...firstBook, text: "quote", annotatedDay: "2026-12-24" },
-              ],
+              books: [{ ...firstBook, text: "quote" }, before],
               next: "cursor",
             };
       };
@@ -196,7 +212,17 @@ test("worker lifecycle and trust boundaries", async (t) => {
       assert.deepEqual(calls, [request]);
       t.mock.timers.tick(1);
       for (const reply of await Promise.all([first, second]))
-        assert.deepEqual(reply, { books: [firstBook, last] });
+        assert.deepEqual(reply, {
+          books: [
+            {
+              ...book,
+              coverId: firstBook.coverId,
+              annotationDays: ["2026-12-24"],
+            },
+            { ...overlap, annotationDays: ["2026-12-23", "2026-12-24"] },
+            last,
+          ],
+        });
       assert.deepEqual(calls, [request, { kind: "library", token: "cursor" }]);
 
       // Native requests always use the import parser regardless of any
