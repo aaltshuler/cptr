@@ -12,7 +12,9 @@ npx tsc --noEmit && npx eslint . && npx prettier --check "src/**/*.{ts,tsx}"
 it writes into `~/.config/raycast/extensions/cptr/`, so Raycast runs
 whatever was built last. To build without installing, give it a folder:
 `npx ray build -e dist -o /tmp/cptr-build`. CI runs the tests, the three
-checks above and the build.
+checks above and `npm run test:package`. This builds into a temporary
+folder, checks command sizes, then runs both packaged PDF readers against
+a generated document. It leaves your installed commands alone.
 
 The [Kindle companion](companion/kindle/README.md) has a Chrome extension
 and a Node CLI. CI runs `npm ci && npm run verify` from
@@ -72,14 +74,16 @@ and the text recognition.
   the re-fetch drives a browser's command line instead of puppeteer. After
   adding or upgrading a dependency, build to a folder and run the packaged
   file, not the one in the repo's `node_modules`.
-- **One build per package.** A dependency gets its own file only when every
-  import of it resolves to the same file. `unpdf` ships an ESM and a
-  CommonJS build, and `pdf2md` requires the CommonJS one, so `pdftext.ts`
-  uses `require()` too. With `import()` there, pdf.js was inlined into three
-  commands at 1.6 MB each.
-- **The worker heap is small.** Keep the dependency footprint lean: pdf.js
-  (inside `unpdf`) is 1.6 MB once packaged, and is loaded only when a PDF's
-  text is extracted.
+- **Keep one copy of PDF.js.** The root npm override makes
+  `@opendocsg/pdf2md` use the same `unpdf` 3 release as `pdftext.ts`.
+  The converter still declares a 1.x range. We use only its compatible
+  document and font APIs, verified by the packaged PDF test. Remove the
+  override when the converter accepts the same major version. Check
+  `npm ls unpdf` and `npm run test:package` after any change to either.
+- **The worker heap is small.** Load the PDF engine only when extracting
+  text. With the shared dependency, the engine ships once in a separate
+  bundle. With both versions installed, Raycast inlines several megabytes
+  of code into each command that works with PDFs.
 - **A headless browser writes its output and then often never exits.**
   `web.ts` polls for stable output files and kills the process; it never
   waits for exit.

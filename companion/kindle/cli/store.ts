@@ -68,8 +68,12 @@ function passage(row: ImportRow, text: string, note: string) {
   );
 }
 
+function fingerprint(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
 function digest(value: string) {
-  return createHash("sha256").update(value).digest("hex").slice(0, 32);
+  return fingerprint(value).slice(0, 32);
 }
 
 // Keep the index in the Markdown it describes. A completed file replacement
@@ -246,6 +250,13 @@ async function commit(
   }
 }
 
+// Validate ownership, including renamed and duplicate files, before
+// trusting a previous check. A missing file with a known hash is a miss.
+export async function bookHash(dir: string, book: ImportBook) {
+  const file = await findBook(dir, book, `<!-- cptr-kindle ${book.asin} -->`);
+  return file ? fingerprint(file.body) : null;
+}
+
 export async function saveBook(
   dir: string,
   book: ImportBook,
@@ -264,5 +275,9 @@ export async function saveBook(
   const { added, updated, body } = merge(existing?.body ?? header, rows);
   if (!dryRun && (added || updated))
     await commit(dir, path, existing?.body, body);
-  return { added, updated, path };
+  // Fingerprint the bytes we actually merged. A later read could include a
+  // concurrent edit that we have never checked against the notebook.
+  const saved = added || updated ? body : existing?.body;
+  const hash = saved === undefined ? null : fingerprint(saved);
+  return { added, updated, path, hash };
 }

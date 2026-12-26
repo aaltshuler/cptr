@@ -1,4 +1,5 @@
 import {
+  isAnnotatedDay,
   notebookURL,
   type ImportPage,
   type PageRequest,
@@ -82,7 +83,9 @@ export function validPage(
           typeof book.asin === "string" &&
           /^[A-Z0-9]{10}$/.test(book.asin) &&
           typeof book.title === "string" &&
-          typeof book.author === "string",
+          typeof book.author === "string" &&
+          (book.annotatedDay === undefined ||
+            isAnnotatedDay(book.annotatedDay)),
       )
     );
   }

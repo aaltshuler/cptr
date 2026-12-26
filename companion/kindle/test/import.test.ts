@@ -130,6 +130,8 @@ test("title lookup follows the full library but only reads one book, then new im
   ]);
   assert.deepEqual(await runImport(read, dir, single), {
     books: 1,
+    cached: 0,
+    unavailable: 0,
     changed: 1,
     added: 2,
     updated: 0,
@@ -208,6 +210,8 @@ test("a failed continuation leaves earlier books committed and the next retry fi
   fail = false;
   assert.deepEqual(await runImport(read, dir, browse), {
     books: 2,
+    cached: 0,
+    unavailable: 0,
     changed: 1,
     added: 2,
     updated: 0,
@@ -242,4 +246,78 @@ test("a repeated ASIN must not silently change which title is imported", async (
     else assert.equal((await attempt).books, 1);
   }
   assert.deepEqual(await readdir(dir), []);
+});
+
+test("a saved subset applies to preview and import across library pages", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cptr-selection-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const details: string[] = [];
+  const read = async (request: PageRequest): Promise<ImportPage> => {
+    if (request.kind === "library")
+      return request.token
+        ? { ...shelf, books: [books[1]] }
+        : { ...shelf, books: [books[0]], next: "more" };
+    details.push(request.asin);
+    return page;
+  };
+  const selection = [books[1].asin, "B000000099"];
+  const preview = await runImport(
+    read,
+    dir,
+    { ...browse, dryRun: true },
+    undefined,
+    selection,
+  );
+  assert.equal(preview.books, 1);
+  assert.equal(preview.unavailable, 1);
+  assert.equal(preview.added, 1);
+  assert.deepEqual(await readdir(dir), []);
+  assert.deepEqual(
+    await runImport(read, dir, browse, undefined, selection),
+    preview,
+  );
+  const [name] = await readdir(dir);
+  assert.ok(name.endsWith(books[1].asin + ".md"));
+  assert.deepEqual(details, [books[1].asin, books[1].asin]);
+  assert.deepEqual(selection, [books[1].asin, "B000000099"]);
+
+  for (const title of ["Deep Work", books[0].asin]) {
+    const report = await runImport(
+      read,
+      dir,
+      { ...browse, title },
+      undefined,
+      [],
+    );
+    assert.equal(report.books, 1);
+    assert.equal(report.unavailable, 0);
+    assert.equal(details.at(-1), books[0].asin);
+  }
+  const all = await runImport(read, dir, browse, undefined, null);
+  assert.equal(all.books, books.length);
+  assert.equal(all.added, 0);
+});
+
+test("empty, invalid and entirely unavailable selections never broaden to all books", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cptr-unavailable-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const seen: PageRequest[] = [];
+  const read = async (request: PageRequest): Promise<ImportPage> => {
+    seen.push(request);
+    return shelf;
+  };
+  for (const dryRun of [true, false]) {
+    const run = (selection: string[]) =>
+      runImport(read, dir, { ...browse, dryRun }, undefined, selection);
+    await assert.rejects(run([]), /No Kindle books selected/);
+    await assert.rejects(run(["invalid"]), /Invalid/);
+    await assert.rejects(run([books[0].asin, books[0].asin]), /Invalid/);
+    assert.deepEqual(seen, []);
+    await assert.rejects(
+      run(["B000000099"]),
+      /None of the selected Kindle books/,
+    );
+    assert.deepEqual(seen.splice(0), [{ kind: "library" }]);
+    assert.deepEqual(await readdir(dir), []);
+  }
 });

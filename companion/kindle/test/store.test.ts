@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { saveBook } from "../cli/store.js";
+import { bookHash, saveBook } from "../cli/store.js";
 
 const book = { asin: "B000000001", title: "A Small Book", author: "A. Writer" };
 const first = {
@@ -48,7 +48,13 @@ test("first import writes a readable book, skips missing passages and leaves unc
   ];
   const saved = await saveBook(dir, book, rows);
   const path = join(dir, "a-small-book-B000000001.md");
-  assert.deepEqual(saved, { added: 2, updated: 0, path });
+  assert.deepEqual(saved, {
+    added: 2,
+    updated: 0,
+    path,
+    hash: await bookHash(dir, book),
+  });
+  assert.match(saved.hash!, /^[a-f0-9]{64}$/);
   const text = await readFile(path, "utf8");
   assert.match(text, /# A Small Book\n\nA\. Writer/);
   assert.ok(text.includes("https://read.amazon.com/notebook?asin=B000000001"));
@@ -61,6 +67,7 @@ test("first import writes a readable book, skips missing passages and leaves unc
     added: 0,
     updated: 0,
     path,
+    hash: saved.hash,
   });
   assert.equal((await stat(path)).ino, before.ino);
   assert.deepEqual(await readdir(dir), [basename(path)]);
@@ -74,10 +81,14 @@ test("preview computes changes without creating a folder or modifying any file",
   await assert.rejects(stat(dirname(dir)), { code: "ENOENT" });
   assert.deepEqual(await saveBook(dir, book, [first]), preview);
   const before = await readFile(preview.path);
-  assert.deepEqual(
-    await saveBook(dir, book, [second, { ...first, note: "Revised" }], true),
-    { added: 1, updated: 1, path: preview.path },
+  const { hash, ...changes } = await saveBook(
+    dir,
+    book,
+    [second, { ...first, note: "Revised" }],
+    true,
   );
+  assert.deepEqual(changes, { added: 1, updated: 1, path: preview.path });
+  assert.notEqual(hash, await bookHash(dir, book));
   assert.deepEqual(await readFile(preview.path), before);
 });
 
@@ -96,6 +107,7 @@ test("revisions keep the quote and hand edits, including when a note reverts or 
       added: 0,
       updated: 1,
       path,
+      hash: await bookHash(dir, book),
     });
     assert.equal((await saveBook(dir, book, changed)).updated, 0);
   }
@@ -140,6 +152,7 @@ test("title changes and file renames keep the original book, while another editi
     added: 1,
     updated: 0,
     path: renamed,
+    hash: await bookHash(dir, book),
   });
   const edition = await saveBook(dir, { ...book, asin: "B000000002" }, [first]);
   assert.notEqual(edition.path, renamed);

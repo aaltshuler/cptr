@@ -1,23 +1,35 @@
 import { pages } from "../src/pages.js";
-import type {
-  ImportBook,
-  ImportPage,
-  ImportRow,
-  PageRequest,
-} from "../src/notebook.js";
+import { library, type Reader } from "../src/library.js";
+import type { ImportBook, ImportRow } from "../src/notebook.js";
+import { isSelection, type Selection } from "../src/selection.js";
 import { saveBook } from "./store.js";
+import type { Checkpoint } from "./index.js";
+import { reusableBooks } from "./incremental.js";
 
-export const usage = "Usage: cptr kindle [book title or ASIN] new [--dry-run]";
-export function parseCommand(argv: string[]) {
+export { library };
+
+export const usage =
+  "Usage: cptr kindle [book title or ASIN] new [--full] [--dry-run]";
+export type Command = { title: string; dryRun: boolean; full?: boolean };
+export function parseCommand(argv: string[]): Command {
   const args = argv.slice();
   if (args.shift() !== "kindle") throw new Error(usage);
-  const dryRun = args.at(-1) === "--dry-run";
-  if (dryRun) args.pop();
+  const flags = new Set<string>();
+  while (args.at(-1)?.startsWith("--")) {
+    const flag = args.pop()!;
+    if ((flag !== "--dry-run" && flag !== "--full") || flags.has(flag))
+      throw new Error(usage);
+    flags.add(flag);
+  }
   if (args.pop()?.toLowerCase() !== "new") throw new Error(usage);
   const title = args.join(" ").trim();
   if (args.some((a) => !a.trim()) || /(?:^|\s)--|^-/.test(title))
     throw new Error(usage);
-  return { title, dryRun };
+  return {
+    title,
+    dryRun: flags.has("--dry-run"),
+    ...(flags.has("--full") && { full: true }),
+  };
 }
 
 function words(title: string) {
@@ -56,35 +68,6 @@ export function matchingBooks(books: ImportBook[], title: string) {
   return matches;
 }
 
-type Reader = (request: PageRequest) => Promise<ImportPage>;
-export async function library(read: Reader) {
-  const books = new Map<string, ImportBook>();
-  for await (const page of pages(read, { kind: "library" })) {
-    if (page.kind !== "library")
-      throw new Error("Expected a Kindle book list.");
-    if (page.next === null && (page.books.length || books.size))
-      throw new Error("Missing library end marker. No files changed.");
-    if (!page.books.length && !page.next) break;
-    const previous = books.size;
-    for (const book of page.books) {
-      const earlier = books.get(book.asin);
-      if (
-        earlier &&
-        earlier.title &&
-        book.title &&
-        earlier.title !== book.title
-      )
-        throw new Error(
-          "Kindle returned different titles for one ASIN. Retry the import.",
-        );
-      if (!earlier?.title) books.set(book.asin, book);
-    }
-    if (books.size === previous)
-      throw new Error("Kindle library pagination stalled. No files changed.");
-  }
-  return [...books.values()];
-}
-
 async function details(read: Reader, asin: string) {
   const ids = new Set<string>();
   const rows: ImportRow[] = [];
@@ -117,30 +100,68 @@ async function details(read: Reader, asin: string) {
 export async function runImport(
   read: Reader,
   directory: string,
-  command: ReturnType<typeof parseCommand>,
+  command: Command,
   progress: (message: string) => void = () => {},
+  selection: Selection = null,
+  entries = new Map<string, Checkpoint>(),
+  now = Date.now(),
 ) {
+  // A named request explicitly overrides the saved filter. Never interpret
+  // an empty or outdated subset as a request for the entire library.
+  if (!command.title && !isSelection(selection))
+    throw new Error(
+      "Invalid Kindle book selection. Check cptr Kindle in Chrome.",
+    );
+  const filter =
+    command.title || selection === null ? null : new Set(selection);
+  if (filter?.size === 0)
+    throw new Error(
+      "No Kindle books selected. Choose books in cptr Kindle in Chrome.",
+    );
   progress("Reading the Kindle book list…");
-  const selected = matchingBooks(await library(read), command.title);
+  const books = await library(read);
+  const selected = filter
+    ? books.filter((book) => filter.has(book.asin))
+    : matchingBooks(books, command.title);
+  if (filter && !selected.length)
+    throw new Error(
+      "None of the selected Kindle books are available. Check your account or selection in Chrome.",
+    );
+  const reusable =
+    command.full || command.title
+      ? new Map<string, Checkpoint>()
+      : await reusableBooks(directory, selected, entries, now);
+  const pending = selected.filter((book) => !reusable.has(book.asin));
   const report = {
     books: selected.length,
+    cached: reusable.size,
+    unavailable: filter ? filter.size - selected.length : 0,
     changed: 0,
     added: 0,
     updated: 0,
-    limited: 0,
+    limited: [...reusable.values()].filter((check) => check.limited).length,
   };
-  for (const [index, book] of selected.entries()) {
+  for (const [index, book] of pending.entries()) {
     progress(
-      `Checking book ${index + 1} of ${selected.length} · ${report.added} new highlights`,
+      `Checking book ${index + 1} of ${pending.length} · ${report.added} new highlights`,
     );
+    // Even a failed forced refresh must be retried on the next sync.
+    if (!command.dryRun) entries.delete(book.asin);
     try {
       const { rows, limited } = await details(read, book.asin);
-      const { added, updated } = await saveBook(
+      const { added, updated, hash } = await saveBook(
         directory,
         book,
         rows,
         command.dryRun,
       );
+      if (!command.dryRun && book.annotatedDay)
+        entries.set(book.asin, {
+          day: book.annotatedDay,
+          verifiedAt: now,
+          hash,
+          limited,
+        });
       report.added += added;
       report.updated += updated;
       report.changed += Number(added + updated > 0);
@@ -153,7 +174,7 @@ export async function runImport(
           ? "No files changed."
           : `${report.changed} book${report.changed === 1 ? "" : "s"} saved. Retry to continue.`;
       throw new Error(
-        `Stopped at book ${index + 1} of ${selected.length}. ${saved} ${reason}`,
+        `Stopped at book ${index + 1} of ${pending.length}. ${saved} ${reason}`,
       );
     }
   }

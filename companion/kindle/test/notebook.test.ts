@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DOMParser, parseHTML } from "linkedom";
-import { notebookURL, parseImportPage, parsePage } from "../src/notebook.js";
+import {
+  notebookURL,
+  parseImportPage,
+  parsePage,
+  parsePickerPage,
+} from "../src/notebook.js";
 import { pages } from "../src/pages.js";
 
 const library = { kind: "library" } as const;
@@ -14,6 +19,7 @@ function documentFor(body: string) {
 test("the library reports field coverage without returning titles or authors", () => {
   const doc = documentFor(`
     <div class="kp-notebook-library-each-book" id="B000000001">
+      <img src="https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg">
       <h2 class="kp-notebook-searchable">Private title</h2>
       <p class="kp-notebook-searchable">By: Private author</p>
       <input id="kp-notebook-annotated-date-B000000001" value="2026-12-19">
@@ -38,15 +44,115 @@ test("the library reports field coverage without returning titles or authors", (
     ],
   );
   assert.equal(page.next, "x%2By%2Fz%3D");
-  assert.doesNotMatch(JSON.stringify(page), /Private/);
+  assert.doesNotMatch(
+    JSON.stringify(page),
+    /Private|annotatedDay|2026-12-19|coverId|81TestABcLL/,
+  );
+  assert.deepEqual(parsePickerPage(doc, library), {
+    kind: "library",
+    next: page.next,
+    books: [
+      {
+        asin: book.asin,
+        title: "Private title",
+        author: "Private author",
+        annotatedDay: "2026-12-19",
+        coverId: "81TestABcLL",
+      },
+      { asin: "B000000002", title: "Private second title", author: "" },
+    ],
+  });
   assert.deepEqual(parseImportPage(doc, library), {
     kind: "library",
     next: page.next,
     books: [
-      { asin: book.asin, title: "Private title", author: "Private author" },
+      {
+        asin: book.asin,
+        title: "Private title",
+        author: "Private author",
+        annotatedDay: "2026-12-19",
+      },
       { asin: "B000000002", title: "Private second title", author: "" },
     ],
   });
+});
+
+test("only valid, entry-scoped cover sources reach the picker", () => {
+  const image = "https://m.media-amazon.com/images/I/81TestABcLL._SY160.jpg";
+  const doc = documentFor(`
+    <base href="https://m.media-amazon.com">
+    <img src="${image}">
+    <div id="${book.asin}" class="kp-notebook-library-each-book">
+      <h2>A title</h2>
+      <img src="/images/I/81TestABcLL._SY160.jpg" srcset="${image}">
+      <img src="${image}?tracking=private">
+      <img src="https://example.org/images/I/81TestABcLL._SY160.jpg">
+    </div>
+  `);
+  assert.deepEqual(parsePickerPage(doc, library).books, [
+    { asin: book.asin, title: "A title", author: "" },
+  ]);
+  assert.throws(() => parsePickerPage(doc, book), /book list/);
+  assert.throws(
+    () =>
+      parsePickerPage(
+        documentFor('<form id="ap_signin_form"></form>'),
+        library,
+      ),
+    /Signed out/,
+  );
+});
+
+function shelfBook(...dates: string[]) {
+  const doc = documentFor(`
+    <div id="${book.asin}" class="kp-notebook-library-each-book">
+      <h2>A title</h2>
+      ${dates.map((date, index) => `<input type="hidden" id="kp-notebook-annotated-date-${index}" value="${date}">`).join("")}
+    </div>
+    <input class="kp-notebook-library-next-page-start">
+  `);
+  const page = parseImportPage(doc, library);
+  assert.equal(page.kind, "library");
+  assert.deepEqual(parsePickerPage(doc, library).books, page.books);
+  return page.books[0];
+}
+
+test("import and picker normalize Kindle calendar days independently of local time", () => {
+  for (const [source, expected] of [
+    ["Friday, December 25, 2026", "2026-12-25"],
+    ["December 25, 2026", "2026-12-25"],
+    ["Fri, Dec 25, 2026", "2026-12-25"],
+    [" Feb. 29, 2024 ", "2024-02-29"],
+    ["Sept. 8, 2026", "2026-09-08"],
+    ["JAN 1, 2026", "2026-01-01"],
+    ["2026-12-31", "2026-12-31"],
+  ])
+    assert.equal(shelfBook(source).annotatedDay, expected, source);
+});
+
+test("missing, ambiguous or invalid annotation dates are omitted without dropping books", () => {
+  const metadata = { asin: book.asin, title: "A title", author: "" };
+  assert.deepEqual(shelfBook(), metadata);
+  assert.deepEqual(shelfBook("2026-01-01", "2026-01-02"), metadata);
+  for (const raw of [
+    "",
+    "Yesterday",
+    "01/02/2026",
+    "2026-1-2",
+    "2026-00-01",
+    "2026-13-01",
+    "0000-01-01",
+    "2026-02-29",
+    "February 29, 2025",
+    "April 31, 2026",
+    "Saturday, December 25, 2026",
+    "Month 25, 2026",
+    "December 2026",
+    "2026-01-02T00:00:00Z",
+    "December 25, 2026 at 3:45 PM",
+    "1766620800",
+  ])
+    assert.deepEqual(shelfBook(raw), metadata, raw);
 });
 
 test("search metadata in a hidden shelf still supports title-based imports", () => {
@@ -527,7 +633,7 @@ test("unknown markup, sign-in and challenges cannot look like successful empty r
   }
 });
 
-test("the offscreen parser discloses text only on explicit worker imports", async (t) => {
+test("the offscreen parser discloses passages only on explicit worker imports", async (t) => {
   const id = "synthetic";
   const getURL = (path: string) => `chrome-extension://${id}/${path}`;
   let listener!: Parameters<typeof chrome.runtime.onMessage.addListener>[0];
@@ -547,14 +653,14 @@ test("the offscreen parser discloses text only on explicit worker imports", asyn
   });
   await import("../src/offscreen.js");
   function send(
-    importing: unknown,
+    mode: unknown,
     sender: chrome.runtime.MessageSender = { url: getURL("worker.js") },
   ) {
     const html =
       '<html><body><div class="a-row a-spacing-base"><span id="highlight">Private passage</span></div></body></html>';
     let result: unknown;
     listener(
-      { action: "parse", html, request: book, importing },
+      { action: "parse", html, request: book, mode },
       { id, ...sender },
       (response) => {
         result = response;
@@ -562,21 +668,21 @@ test("the offscreen parser discloses text only on explicit worker imports", asyn
     );
     return JSON.stringify(result);
   }
-  for (const flag of [undefined, false, "true"]) {
+  for (const flag of [undefined, false, true, "true", "diagnostic"]) {
     assert.doesNotMatch(send(flag), /Private/);
     assert.match(send(flag), /"highlight":true/);
   }
-  for (const importing of [true, false]) {
-    assert.equal(send(importing, { url: getURL("options.html") }), undefined);
-    assert.equal(send(importing, { documentId: "test" }), undefined);
-    assert.equal(send(importing, { id: "other" }), undefined);
+  for (const mode of ["import", "diagnostic", "picker"]) {
+    assert.equal(send(mode, { url: getURL("options.html") }), undefined);
+    assert.equal(send(mode, { documentId: "test" }), undefined);
+    assert.equal(send(mode, { id: "other" }), undefined);
   }
   let invalid: unknown;
   listener(
     {
       action: "parse",
       request: book,
-      importing: true,
+      mode: "import",
       html: { private: "data" },
     },
     { id },
@@ -585,6 +691,7 @@ test("the offscreen parser discloses text only on explicit worker imports", asyn
     },
   );
   assert.deepEqual(invalid, { error: "Expected a notebook HTML response." });
-  assert.match(send(true, {}), /Private passage/);
-  assert.match(send(true), /Private passage/);
+  assert.match(send("picker"), /Expected a book list/);
+  assert.match(send("import", {}), /Private passage/);
+  assert.match(send("import"), /Private passage/);
 });

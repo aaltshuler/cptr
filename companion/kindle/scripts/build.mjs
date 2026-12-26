@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Resvg } from "@resvg/resvg-js";
 
@@ -46,12 +46,38 @@ try {
     throw new Error("Kindle manifest and package versions differ.");
   compile("tsconfig.json", extension);
   compile("tsconfig.cli.json", cli);
+  // Copy only the picker assets. Keep the modular CSS paths intact.
   for (const file of [
     "manifest.json",
     "offscreen.html",
     "options.html",
     "options.css",
+    "ledger/ledger-quiet.css",
+    "ledger/css/tokens.css",
+    "ledger/css/fonts.css",
+    "ledger/css/base.css",
+    "ledger/css/icons.css",
+    "ledger/css/components.css",
+    "ledger/css/layout.css",
+    "ledger/css/accessibility.css",
+    "ledger/assets/fonts/GEIST-OFL-1.1.txt",
+    "ledger/assets/fonts/Geist-Regular.otf",
+    "ledger/assets/fonts/Geist-Medium.otf",
+    "ledger/assets/fonts/Geist-SemiBold.otf",
+    "ledger/assets/fonts/GeistMono-Regular.otf",
+    "ledger/assets/icons/activity.svg",
+    "ledger/assets/icons/arrow-up-right.svg",
+    "ledger/assets/icons/bookmark.svg",
+    "ledger/assets/icons/download.svg",
+    "ledger/assets/icons/eye.svg",
+    "ledger/assets/icons/filter.svg",
+    "ledger/assets/icons/folder.svg",
+    "ledger/assets/icons/repeat.svg",
+    "ledger/assets/icons/right.svg",
+    "ledger/assets/icons/search.svg",
+    "ledger/assets/icons/terminal.svg",
   ]) {
+    mkdirSync(join(extension, dirname(file)), { recursive: true });
     copyFileSync(file, join(extension, file));
   }
   const svg = readFileSync("icon.svg");
