@@ -3,6 +3,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { setImmediate as yieldToUI } from "node:timers/promises";
 import { BUNDLE_ID_RE, CaptureKind, CaptureMeta, parseMeta } from "./meta";
 import { sweepStaleStaging } from "./store";
 
@@ -94,8 +95,10 @@ export function* walkBundles(root: string): Generator<BundleFiles> {
   }
 }
 
-export function scanBundles(root: string, limit?: number): BundleEntry[] {
-  const entries: BundleEntry[] = [];
+function* rows(
+  root: string,
+  previews: "full" | "titles",
+): Generator<BundleEntry> {
   for (const { meta, dir, files } of walkBundles(root)) {
     try {
       const contentPath = files.includes("content.txt")
@@ -105,10 +108,24 @@ export function scanBundles(root: string, limit?: number): BundleEntry[] {
       const markdownPath = files.includes("content.md")
         ? path.join(dir, "content.md")
         : undefined;
-      const markdown = markdownPath
-        ? readPrefix(markdownPath, MARKDOWN_PREVIEW_CAP_BYTES)
-        : undefined;
-      entries.push({
+      // Search can have thousands of results. Only open the text when
+      // it contributes to a row title. Read the rest on selection.
+      const full = previews === "full";
+      const { kind, source, text } = meta;
+      const needsTitle =
+        text.method !== "ocr" &&
+        (kind === "selection" ||
+          kind === "clipboard" ||
+          !(source.windowTitle ?? source.url ?? source.file));
+      const content =
+        contentPath && (full || needsTitle)
+          ? readPrefix(contentPath, PREVIEW_CAP_BYTES)
+          : undefined;
+      const markdown =
+        full && markdownPath
+          ? readPrefix(markdownPath, MARKDOWN_PREVIEW_CAP_BYTES)
+          : undefined;
+      yield {
         meta,
         dir,
         thumbPath: files.includes("thumb.jpg")
@@ -116,18 +133,34 @@ export function scanBundles(root: string, limit?: number): BundleEntry[] {
           : undefined,
         primaryPath: primary ? path.join(dir, primary) : undefined,
         contentPath,
-        contentPreview: contentPath
-          ? readPrefix(contentPath, PREVIEW_CAP_BYTES)
-          : undefined,
+        contentPreview: full ? content : firstLine(content),
         markdownPath,
         markdownPreview: markdown
           ? wholeLines(markdown, MARKDOWN_PREVIEW_CAP_BYTES)
           : undefined,
-      });
+      };
     } catch {
       continue; // unreadable file — skip the bundle, never crash the view
     }
+  }
+}
+
+/** Recent needs previews for its bounded list and built-in filtering. */
+export function scanBundles(root: string, limit?: number): BundleEntry[] {
+  const entries: BundleEntry[] = [];
+  for (const entry of rows(root, "full")) {
+    entries.push(entry);
     if (limit !== undefined && entries.length >= limit) break;
+  }
+  return entries;
+}
+
+/** Yield while walking large archives so typing and cached results stay responsive. */
+export async function scanSearchRows(root: string): Promise<BundleEntry[]> {
+  const entries: BundleEntry[] = [];
+  for (const entry of rows(root, "titles")) {
+    entries.push(entry);
+    if (entries.length % 64 === 0) await yieldToUI();
   }
   return entries;
 }
@@ -135,7 +168,9 @@ export function scanBundles(root: string, limit?: number): BundleEntry[] {
 export async function searchBundles(
   entries: BundleEntry[],
   query: string,
+  signal?: AbortSignal,
 ): Promise<BundleEntry[]> {
+  signal?.throwIfAborted();
   const parsed = parseQuery(query);
   const { terms } = parsed;
   const filtered = hasFilters(parsed);
@@ -145,6 +180,9 @@ export async function searchBundles(
   let cursor = 0;
   async function worker(): Promise<void> {
     while (cursor < entries.length) {
+      // Let shared in-flight reads finish, but stop scheduling new ones
+      // as soon as the user changes the query.
+      signal?.throwIfAborted();
       const index = cursor++;
       const entry = entries[index];
       matches[index] =
@@ -155,6 +193,7 @@ export async function searchBundles(
 
   const workers = Math.min(SEARCH_CONCURRENCY, entries.length);
   await Promise.all(Array.from({ length: workers }, () => worker()));
+  signal?.throwIfAborted();
   return entries.filter((_, index) => matches[index]);
 }
 
@@ -247,18 +286,42 @@ export function snippetAround(
   };
 }
 
-/** Where `query` hits in a capture's text file (the same first 1MB search
- * covers). Undefined when only its metadata matched, or on any read error. */
-export async function matchSnippet(
-  contentPath: string,
+/** Fetch only the selected row's detail. A text hit and its plain preview
+ * share one bounded read. Filter-only queries never need the search corpus. */
+export async function searchDetail(
+  entry: BundleEntry | undefined,
   query: string,
-): Promise<Snippet | undefined> {
-  try {
-    const text = await readPrefixAsync(contentPath, SEARCH_READ_CAP_BYTES);
-    return snippetAround(text, queryTerms(query));
-  } catch {
-    return undefined;
-  }
+) {
+  if (!entry) return undefined;
+  const terms = queryTerms(query);
+  const { contentPath, markdownPath } = entry;
+  const markdown = markdownPath
+    ? await readPrefixAsync(markdownPath, MARKDOWN_PREVIEW_CAP_BYTES).catch(
+        () => undefined,
+      )
+    : undefined;
+  const showText = !markdown && entry.meta.text.method !== "ocr";
+  const text =
+    contentPath && (showText || terms.length)
+      ? await readPrefixAsync(
+          contentPath,
+          terms.length ? SEARCH_READ_CAP_BYTES : PREVIEW_CAP_BYTES,
+        ).catch(() => undefined)
+      : undefined;
+  return {
+    dir: entry.dir,
+    query,
+    snippet: text && terms.length ? snippetAround(text, terms) : undefined,
+    preview: {
+      markdownPreview: markdown
+        ? wholeLines(markdown, MARKDOWN_PREVIEW_CAP_BYTES)
+        : undefined,
+      contentPreview:
+        showText && text
+          ? text.slice(0, PREVIEW_CAP_BYTES)
+          : entry.contentPreview,
+    },
+  };
 }
 
 function escapeRegExp(literal: string): string {
@@ -274,35 +337,29 @@ export async function readBundleText(
 
 /** Collapse a fan-out group while keeping its deliberate selection capture. */
 export function collapseGroups(entries: BundleEntry[]): BundleEntry[] {
-  const primaryByGroup = new Map<string, BundleEntry>();
+  const groups = new Map<string, BundleEntry[]>();
   for (const entry of entries) {
     const group = entry.meta.group;
     if (!group) continue;
-    const current = primaryByGroup.get(group);
-    if (
-      !current ||
-      (entry.meta.kind === "selection" && current.meta.kind !== "selection")
-    ) {
-      primaryByGroup.set(group, entry);
-    }
+    const members = groups.get(group);
+    if (members) members.push(entry);
+    else groups.set(group, [entry]);
   }
 
-  const emitted = new Set<string>();
   const result: BundleEntry[] = [];
   for (const entry of entries) {
     const group = entry.meta.group;
     if (!group) {
       result.push(entry);
-    } else if (!emitted.has(group)) {
-      emitted.add(group);
-      const primary = primaryByGroup.get(group) ?? entry;
-      // The row stands for the whole group, so it knows what it's hiding
-      // (deleting it must not leave the siblings behind).
-      const groupDirs = entries
-        .filter((e) => e.meta.group === group && e !== primary)
-        .map((e) => e.dir);
-      result.push(groupDirs.length > 0 ? { ...primary, groupDirs } : primary);
+      continue;
     }
+    const members = groups.get(group);
+    if (!members) continue;
+    groups.delete(group);
+    const primary = members.find((e) => e.meta.kind === "selection") ?? entry;
+    // Deleting the one visible row also removes its hidden siblings.
+    const groupDirs = members.filter((e) => e !== primary).map((e) => e.dir);
+    result.push(groupDirs.length ? { ...primary, groupDirs } : primary);
   }
   return result;
 }
@@ -316,6 +373,14 @@ const KIND_LABEL: Record<CaptureKind, string> = {
   selection: "Selection",
 };
 
+function firstLine(text: string | undefined): string | undefined {
+  return text
+    ?.split("\n")
+    .find((line) => line.trim())
+    ?.trim()
+    .slice(0, 80);
+}
+
 /** Row title shared by Search and Recent. Text captures lead with their own
  * words (a selection's tab URL is context, not content); the rest with page
  * title, URL or file; image-only captures with kind + app. */
@@ -323,13 +388,7 @@ export function entryTitle(entry: BundleEntry): string {
   const { kind, source, text } = entry.meta;
   // Text recognized in an image finds the capture; it does not name it.
   const words =
-    text.method === "ocr"
-      ? undefined
-      : entry.contentPreview
-          ?.split("\n")
-          .find((l) => l.trim())
-          ?.trim()
-          .slice(0, 80);
+    text.method === "ocr" ? undefined : firstLine(entry.contentPreview);
   const textFirst = kind === "selection" || kind === "clipboard";
   const label = KIND_LABEL[kind] as string | undefined;
   return (
@@ -422,7 +481,7 @@ async function readPrefixAsync(
   try {
     const buffer = Buffer.allocUnsafe(maxBytes);
     const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
-    return buffer.subarray(0, bytesRead).toString("utf8");
+    return buffer.subarray(0, bytesRead).toString("utf8").replace(/�+$/u, "");
   } finally {
     await handle.close();
   }

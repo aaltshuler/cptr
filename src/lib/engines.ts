@@ -279,24 +279,14 @@ export async function capturePDFs(): Promise<CaptureResult> {
     );
   }
 
-  // One file in memory at a time (the worker heap is small), and one bad
-  // file doesn't abandon the rest.
+  // Stream each file into its bundle. Only the later, serial enrichment
+  // pass needs a complete PDF in memory.
   const s = store();
   const committed: Committed[] = [];
   const failed: string[] = [];
   for (const item of pdfs) {
     try {
-      const data = fs.readFileSync(item.path);
-      const thumb = await makeThumb(item.path);
-      committed.push(
-        s.commit({
-          kind: "pdf",
-          primary: { name: "content.pdf", data },
-          extras: thumb ? [{ name: "thumb.jpg", data: thumb }] : [],
-          source: { file: item.path },
-          text: { status: "pending" },
-        }),
-      );
+      committed.push(await s.commitPDFFile(item.path, makeThumb));
     } catch (err) {
       console.error(`PDF capture failed for ${item.path}:`, err);
       failed.push(path.basename(item.path));

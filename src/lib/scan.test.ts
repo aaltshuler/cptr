@@ -9,7 +9,8 @@ import {
   BundleEntry,
   collapseGroups,
   entryTitle,
-  matchSnippet,
+  scanSearchRows,
+  searchDetail,
   parseQuery,
   queryTerms,
   readBundleText,
@@ -395,19 +396,96 @@ test("snippetAround treats terms literally and reports no hit as undefined", () 
   assert.equal(snippetAround("abc", []), undefined);
 });
 
-test("matchSnippet finds a hit deep in the file; metadata-only matches have none", async () => {
+test("search defers previews, keeps row titles and reads deep hits only for the selected capture", async (t) => {
   const root = tempRoot();
-  const entry = writeBundle(root, "2026-07-16/120000-abcd", "selection", {
-    "content.txt": `${"filler ".repeat(1_000)}Needle here`,
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const first = "First line " + "a".repeat(120);
+  writeBundle(root, "2026-07-16/120000-abcd", "selection", {
+    "content.txt": `\n${first}\n${"filler ".repeat(1_000)}Needle here`,
   });
-  const contentPath = path.join(entry.dir, "content.txt");
-  assert.equal((await matchSnippet(contentPath, "needle"))?.match, "Needle");
-  assert.equal(await matchSnippet(contentPath, "selection"), undefined);
+  const pdf = writeBundle(root, "2026-07-16/120001-abcd", "pdf", {
+    "content.pdf": "%PDF",
+    "content.txt": "Searchable words",
+    "content.md": "# Document\n\nUseful details",
+  });
+  pdf.meta.source.file = "document.pdf";
+  fs.writeFileSync(path.join(pdf.dir, "meta.json"), JSON.stringify(pdf.meta));
+  const rows = await scanSearchRows(root);
+  const [document, selection] = rows;
+  assert.deepEqual(rows.map(entryTitle), scanBundles(root).map(entryTitle));
+  assert.equal(document.markdownPreview, undefined);
+  assert.equal(document.contentPreview, undefined);
+  assert.equal(selection.contentPreview, first.slice(0, 80));
+  assert.deepEqual(await searchBundles(rows, "needle"), [selection]);
+  const selected = await searchDetail(selection, "needle");
+  assert.equal(selected?.snippet?.match, "Needle");
+  assert.ok(selected?.preview.contentPreview?.includes("filler"));
   assert.equal(
-    await matchSnippet(path.join(root, "missing.txt"), "needle"),
+    (await searchDetail(selection, "selection"))?.snippet,
     undefined,
   );
-  fs.rmSync(root, { recursive: true, force: true });
+  const detail = await searchDetail(document, "kind:pdf");
+  assert.equal(detail?.preview.markdownPreview, "# Document\n\nUseful details");
+  assert.equal(detail?.snippet, undefined);
+  assert.equal(
+    (await searchDetail(document, "words"))?.snippet?.match,
+    "words",
+  );
+  assert.equal(document.markdownPreview, undefined);
+  fs.unlinkSync(document.markdownPath!);
+  assert.equal(
+    (await searchDetail(document, ""))?.preview.contentPreview,
+    "Searchable words",
+  );
+  fs.unlinkSync(document.contentPath!);
+  assert.equal((await searchDetail(document, "needle"))?.snippet, undefined);
+  assert.equal(await searchDetail(undefined, ""), undefined);
+});
+
+test("superseded queries stop scheduling work and a new query still succeeds", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  writeBundle(root, "2026-07-16/120000-abcd", "selection", {
+    "content.txt": "Needle",
+  });
+  const [entry] = await scanSearchRows(root);
+  const stop = new AbortController();
+  let visits = 0;
+  const watched = {
+    ...entry,
+    get meta() {
+      visits++;
+      return entry.meta;
+    },
+  };
+  const old = searchBundles(Array(200).fill(watched), "old", stop.signal);
+  const started = visits;
+  assert.ok(started > 0 && started < 200);
+  stop.abort();
+  await assert.rejects(old, { name: "AbortError" });
+  assert.equal(visits, started);
+  assert.deepEqual(await searchBundles([entry], "needle"), [entry]);
+});
+
+test("search yields to the event loop while scanning and keeps newest-first order", async (t) => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (let i = 0; i < 75; i++) {
+    writeBundle(
+      root,
+      "2026-07-16/120000-" + i.toString(16).padStart(4, "0"),
+      "selection",
+      { "content.txt": "line" },
+    );
+  }
+  let yielded = false;
+  setImmediate(() => {
+    yielded = true;
+  });
+  const entries = await scanSearchRows(root);
+  assert.ok(yielded);
+  assert.equal(entries.length, 75);
+  assert.equal(entries.at(-1)?.meta.id, "2026-07-16/120000-0000");
 });
 
 test("parseQuery separates words from kind:, app: and tag: filters", () => {

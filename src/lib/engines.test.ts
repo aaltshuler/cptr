@@ -229,7 +229,11 @@ test("browser and PDF capture lifecycle", async (t) => {
         writeFileSync(path, name);
         return path;
       });
-      await settleOutcome(await capturePDFs());
+      const capture = await capturePDFs();
+      assert.deepEqual(events, []);
+      // Finder files may be edited or moved before the HUD dismisses.
+      for (const file of selectedFiles) writeFileSync(file, "changed");
+      await settleOutcome(capture);
       assert.deepEqual(events, [
         "HUD",
         "broken",
